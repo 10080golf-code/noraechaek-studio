@@ -26,6 +26,7 @@
   var undoStack = [];
   var saveTimer = null;
   var layoutKey = '';
+  var libIds = null;          /* 내 악보함에 이미 들어 있는 곡 id (매번 JSON을 다시 읽지 않도록) */
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -39,7 +40,10 @@
   /* ── 저장 ───────────────────────────────────────────── */
   function saveCurrent() {
     if (!state.score) return;
+    ensureId(state.score);
     try { localStorage.setItem(LS_CUR, JSON.stringify(state.score)); } catch (e) { }
+    /* 이미 악보함에 들어 있는 곡이라면 그 사본도 최신으로 맞춰 둡니다 */
+    if (libIdSet().has(state.score.id)) upsertLibrary(state.score);
   }
   var saveSoon = debounce(saveCurrent, 350);
 
@@ -47,7 +51,47 @@
     try { var v = JSON.parse(localStorage.getItem(LS_LIB) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
   }
   function writeLib(list) {
-    try { localStorage.setItem(LS_LIB, JSON.stringify(list)); } catch (e) { toast('저장 공간이 부족해요'); }
+    try { localStorage.setItem(LS_LIB, JSON.stringify(list)); } catch (e) { warnQuota(); }
+    libIds = new Set((list || []).map(function (x) { return x && x.id; }));
+  }
+  var lastQuotaToast = 0;
+  function warnQuota() {
+    var now = Date.now();
+    if (now - lastQuotaToast < 15000) return;   /* 자동 저장 때마다 도배하지 않도록 */
+    lastQuotaToast = now;
+    toast('저장 공간이 부족해요 · 내 악보함에서 안 쓰는 곡을 지워 주세요');
+  }
+  function libIdSet() {
+    if (!libIds) libIds = new Set(readLib().map(function (x) { return x && x.id; }));
+    return libIds;
+  }
+
+  function ensureId(score) {
+    if (!score) return '';
+    if (!score.id) score.id = 'song_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    return score.id;
+  }
+
+  /* 곡 하나를 내 악보함에 넣거나(같은 id면) 최신 내용으로 바꿉니다. */
+  function upsertLibrary(score) {
+    if (!score || !score.bars || !score.bars.length) return false;
+    ensureId(score);
+    var lib = readLib();
+    var item = {
+      id: score.id,
+      title: score.title || '제목 없음',
+      updatedAt: new Date().toISOString(),
+      score: score
+    };
+    var i = -1;
+    for (var k = 0; k < lib.length; k++) if (lib[k] && lib[k].id === item.id) { i = k; break; }
+    if (i >= 0) lib[i] = item; else lib.push(item);
+    writeLib(lib);
+    return true;
+  }
+
+  function inLibrary(score) {
+    return !!(score && score.id && libIdSet().has(score.id));
   }
 
   /* ── 점수 로드/표시 ─────────────────────────────────── */
@@ -64,6 +108,17 @@
     decorateWords(score);
     if (persist !== false) saveCurrent();
     renderAll();
+    renderLibrary();
+  }
+
+  /* 곡을 바꿔 열 때: 열려 있던 곡과 새로 여는 곡 모두 내 악보함에 남깁니다.
+     (새 곡을 만들어도 앞 곡이 사라지지 않도록) */
+  function replaceScore(next, persist) {
+    if (!next) return;
+    var prev = state.score;
+    if (prev && prev !== next && (!next.id || prev.id !== next.id)) upsertLibrary(prev);
+    setScore(next, persist);
+    upsertLibrary(next);
     renderLibrary();
   }
 
@@ -463,7 +518,7 @@
     if (L.per + ':' + L.W !== layoutKey) renderAll();
   }, 180);
 
-  /* ── 인쇄용 PDF ─────────────────────────────────────── */
+  /* ── PDF 저장 · 인쇄 ───────────────────────────────── */
   function buildPrint() {
     var NS = 'http://www.w3.org/2000/svg';
     var root = $('printRoot');
@@ -558,6 +613,41 @@
     setTimeout(function () { window.print(); }, 60);
   }
 
+  /* 실제 .pdf 파일로 바로 내려받기 (js/pdf.js) */
+  function pdfBusy(on) {
+    var b = $('btnPrint');
+    if (!b) return;
+    if (on) {
+      b._label = b.innerHTML;
+      b.disabled = true;
+      b.textContent = 'PDF …';
+    } else {
+      b.disabled = false;
+      if (b._label) b.innerHTML = b._label;
+    }
+  }
+
+  function downloadPdf() {
+    if (!state.score) { toast('내려받을 악보가 없어요'); return; }
+    if (!window.NoraePdf) { doPrint(); return; }
+    pdfBusy(true);
+    toast('PDF 파일을 만드는 중이에요');
+    buildPrint();
+    NoraePdf.download($('printRoot'), {
+      title: state.score.title || '악보',
+      author: [state.score.lyricist, state.score.composer].filter(Boolean).join(' · '),
+      onPage: function (i, n) { var b = $('btnPrint'); if (b) b.textContent = 'PDF ' + i + '/' + n; }
+    }).then(function (r) {
+      toast('PDF 파일을 내려받았어요 · ' + Math.max(1, Math.round(r.blob.size / 1024)) + 'KB');
+    }).catch(function (err) {
+      console.error(err);
+      toast('PDF 파일을 만들지 못해 인쇄 화면을 열었어요');
+      try { window.print(); } catch (e) { }
+    }).then(function () {
+      pdfBusy(false);
+    });
+  }
+
   /* ── 새 곡/채보 ─────────────────────────────────────── */
   var pickedFile = null;
 
@@ -592,14 +682,17 @@
 
     var done = function (score) {
       score.lyricsText = meta.lyrics;
-      setScore(score, true);
+      ensureId(score);
+      /* 새 곡을 만들기 전에 열려 있던 곡은 내 악보함에 남기고, 새 곡도 바로 저장합니다 */
+      replaceScore(score, true);
+
       $('btnTranscribe').disabled = false;
       $('btnTranscribe').textContent = '악보 만들기';
       $('trSteps').classList.remove('on');
       closeModal('modalNew');
       setProgress(1);
       document.querySelector('.wrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      toast('「' + score.title + '」 악보를 만들었어요 · ' + score.bars.length + '마디');
+      toast('「' + score.title + '」 악보를 만들었어요 · ' + score.bars.length + '마디 · 내 악보함에 저장');
     };
 
     if (!pickedFile) {
@@ -633,7 +726,7 @@
       t.appendChild(el('small', null, (item.score.bars ? item.score.bars.length : 0) + '마디 · ' + d.toLocaleDateString('ko-KR') + ' ' + d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })));
       row.appendChild(t);
       var open = el('button', null, '열기');
-      open.onclick = function () { setScore(JSON.parse(JSON.stringify(item.score)), true); closeModal('modalLib'); toast('「' + (item.title || '곡') + '」 불러왔어요'); };
+      open.onclick = function () { replaceScore(JSON.parse(JSON.stringify(item.score)), true); closeModal('modalLib'); toast('「' + (item.title || '곡') + '」 불러왔어요'); };
       var del = el('button', 'del', '삭제');
       del.onclick = function () {
         if (!confirm('이 악보를 지울까요?')) return;
@@ -647,11 +740,7 @@
 
   function saveToLibrary() {
     if (!state.score) return;
-    var lib = readLib();
-    var item = { id: state.score.id || ('song_' + Date.now()), title: state.score.title, updatedAt: new Date().toISOString(), score: state.score };
-    var i = lib.findIndex(function (x) { return x.id === item.id; });
-    if (i >= 0) lib[i] = item; else lib.push(item);
-    writeLib(lib);
+    upsertLibrary(state.score);
     renderLibrary();
     toast('「' + state.score.title + '」 내 악보함에 저장했어요');
   }
@@ -674,7 +763,7 @@
         var s = JSON.parse(fr.result);
         if (!s.bars) throw new Error('bad');
         if (!s.sections) s.sections = [];
-        setScore(s, true);
+        replaceScore(s, true);
         closeModal('modalLib');
         toast('악보를 가져왔어요');
       } catch (e) { toast('악보 JSON이 아니에요'); }
@@ -730,8 +819,9 @@ ApplyView();
       if (state.view === 'sheet') renderSheet();
     };
 
-    $('btnPrint').onclick = doPrint;
-    $('miPrint').onclick = doPrint;
+    $('btnPrint').onclick = downloadPdf;
+    $('miPrint').onclick = function () { $('menu').classList.remove('open'); downloadPdf(); };
+    $('miPrintPaper').onclick = function () { $('menu').classList.remove('open'); doPrint(); };
 
     $('btnMenu').onclick = function (e) {
       e.stopPropagation();
@@ -766,9 +856,9 @@ ApplyView();
     $('miLib').onclick = function () { $('menu').classList.remove('open'); renderLibrary(); openModal('modalLib'); };
     $('miSample').onclick = function () {
       $('menu').classList.remove('open');
-      loadSample().then(function (s) { if (s) { setScore(s, true); toast('「강릉」 기본 악보를 열었어요'); } });
+      loadSample().then(function (s) { if (s) { replaceScore(s, true); toast('「강릉」 기본 악보를 열었어요'); } });
     };
-    $('miHelp').onclick = function () { $('menu').classList.remove('open'); toast('음원·가사를 올리면 악보가 만들어집니다. 마디를 누르면 수정, PDF로 인쇄하세요.'); };
+    $('miHelp').onclick = function () { $('menu').classList.remove('open'); toast('음원·가사를 올리면 악보가 만들어집니다. 마디를 누르면 수정, ⬇ PDF를 누르면 PDF 파일로 저장돼요.'); };
 
     document.querySelectorAll('[data-close]').forEach(function (b) {
       b.onclick = function () { closeModal(b.getAttribute('data-close')); };
@@ -875,9 +965,10 @@ ApplyView();
   }
 
   window.NoraeApp = {
-    state: state, buildPrint: buildPrint, setScore: setScore, renderAll: renderAll,
+    state: state, buildPrint: buildPrint, setScore: setScore, replaceScore: replaceScore, renderAll: renderAll,
     openEditor: openEditor, play: play, stop: stop, saveToLibrary: saveToLibrary,
-    loadSample: loadSample, toast: toast
+    loadSample: loadSample, toast: toast, downloadPdf: downloadPdf,
+    upsertLibrary: upsertLibrary, inLibrary: inLibrary
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

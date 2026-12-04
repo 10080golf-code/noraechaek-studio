@@ -21,7 +21,8 @@
       <div class="menu" id="menu">
         <button id="miNew">＋ 새 곡 만들기<small>음원·가사로 악보 자동 채보</small></button>
         <button id="miLib">🗂 내 악보함<small>저장한 곡 불러오기</small></button>
-        <button id="miPrint">🖨 노래책 PDF 인쇄·저장</button>
+        <button id="miPrint">⬇ PDF 파일로 저장<small>실제 .pdf 파일이 바로 내려받아져요</small></button>
+        <button id="miPrintPaper">🖨 인쇄하기<small>PC 인쇄 대화상자 열기</small></button>
         <div class="sep"></div>
         <button id="miSample">🎵 기본 곡 「강릉」 열기</button>
         <button id="miHelp">❓ 사용법</button>
@@ -58,7 +59,7 @@
     <div class="spacer"></div>
 
     <button class="btn desk-only" id="btnPractice">⚙ 연습 설정</button>
-    <button class="btn" id="btnPrint">🖨 PDF</button>
+    <button class="btn" id="btnPrint" title="A4 PDF 파일로 저장">⬇ PDF</button>
   </div>
 
   <div class="menu" id="practicePanel" style="left:auto;right:14px;top:44px;min-width:260px;padding:12px">
@@ -197,6 +198,7 @@
 <script src="js/render.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/transcribe.js"></script>
+<script src="js/pdf.js"></script>
 <script src="js/sample-data.js"></script>
 <script src="js/app.js"></script>
 </body>
