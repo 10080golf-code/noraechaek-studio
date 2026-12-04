@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fcf8ee">
+<title>노래책 스튜디오 — 음원에서 노래책 악보로</title>
+<meta name="description" content="MP3·WAV 음원과 가사를 올리면 노래책 스타일 악보(멜로디·코드·가사)를 자동으로 만들고, 키 조절·계이름·가이드 멜로디 연습·PDF 저장까지 되는 웹서비스">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <span class="mark">♪</span><b>노래책 스튜디오</b><span>SONGBOOK STUDIO</span>
+    </div>
+    <div class="song"><b id="barTitle">강릉</b><i id="barSub"></i></div>
+    <div class="more">
+      <button class="btn icon" id="btnMenu" aria-label="더보기" aria-expanded="false">⋯</button>
+      <div class="menu" id="menu">
+        <button id="miNew">＋ 새 곡 만들기<small>음원·가사로 악보 자동 채보</small></button>
+        <button id="miLib">🗂 내 악보함<small>저장한 곡 불러오기</small></button>
+        <button id="miPrint">🖨 노래책 PDF 인쇄·저장</button>
+        <div class="sep"></div>
+        <button id="miSample">🎵 기본 곡 「강릉」 열기</button>
+        <button id="miHelp">❓ 사용법</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="ctrl">
+  <div class="ctrl-in">
+    <button class="btn play" id="btnPlay"><span id="playIcon">▶</span> <span id="playText">재생</span></button>
+
+    <div class="keyset" title="키 조절(반음 단위)">
+      <button id="keyDown" aria-label="키 내리기">−</button>
+      <span class="k" id="keyLabel">C</span>
+      <button id="keyUp" aria-label="키 올리기">+</button>
+    </div>
+    <button class="btn" id="btnResetKey" title="원래 키로" style="height:34px;padding:0 9px;font-size:11.5px">원키</button>
+
+    <select class="speed" id="speed" aria-label="연습 속도">
+      <option value="1">속도 100%</option>
+      <option value="0.75">속도 75%</option>
+      <option value="0.6">속도 60%</option>
+      <option value="0.5">속도 50%</option>
+    </select>
+
+    <div class="seg" id="viewTabs" role="tablist">
+      <button data-view="sheet" class="on" role="tab">멜로디 악보</button>
+      <button data-view="chords" role="tab">코드 악보</button>
+    </div>
+
+    <button class="btn" id="btnSolfege" title="계이름(도레미) 표시">계이름</button>
+
+    <div class="spacer"></div>
+
+    <button class="btn desk-only" id="btnPractice">⚙ 연습 설정</button>
+    <button class="btn" id="btnPrint">🖨 PDF</button>
+  </div>
+
+  <div class="menu" id="practicePanel" style="left:auto;right:14px;top:44px;min-width:260px;padding:12px">
+    <div style="font-size:11px;font-weight:800;color:#8d8578;margin-bottom:6px">연습 구간</div>
+    <div id="sectionChips" style="display:flex;flex-wrap:wrap;gap:5px"></div>
+    <div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap">
+      <button class="btn on" id="tgMelody">🎹 가이드 멜로디</button>
+      <button class="btn" id="tgChords">🎼 코드 반주</button>
+      <button class="btn" id="tgMetro">🥁 박자 클릭</button>
+      <button class="btn" id="tgLoop">🔁 구간 반복</button>
+    </div>
+    <div class="hint" style="margin-top:10px">구간을 고르고 재생하면 그 구간만 반복 연습할 수 있어요.</div>
+  </div>
+</div>
+
+<main class="wrap">
+  <div class="sheet" id="sheet">
+    <div class="sheet-head">
+      <h1 id="songTitle">강릉</h1>
+      <div class="sub" id="songSub">노래책 악보 · AI 자동 채보 초안</div>
+      <div class="meta" id="songMeta"></div>
+      <div class="credit" id="songCredit"></div>
+    </div>
+
+    <div class="nowline" id="nowline">
+      <span id="nowText">마디를 누르면 그 마디를 바로 고칠 수 있어요</span>
+      <span class="bar"><i id="nowBar"></i></span>
+    </div>
+
+    <div id="score"></div>
+    <div class="chordview" id="chordView"></div>
+
+    <div class="sheet-foot" id="sheetFoot">
+      ※ AI가 음원에서 멜로디·코드·가사를 자동으로 딴 초안입니다. 마디를 눌러 음표·코드·가사를 바로 고칠 수 있어요.
+    </div>
+  </div>
+</main>
+
+<div class="playbar">
+  <button class="btn play" id="btnPlayM"><span id="playIconM">▶</span></button>
+  <div class="pos"><b id="posBar">1마디</b> <span id="posSec"></span></div>
+  <button class="btn" id="btnPracticeM">⚙</button>
+</div>
+
+<!-- 마디 수정 -->
+<div class="sheet-panel" id="editPanel">
+  <div class="sp-head">
+    <b id="epTitle">마디 수정</b>
+    <span class="grow"></span>
+    <button class="btn" id="epPlay" style="height:30px;padding:0 10px;font-size:12px">▶ 이 마디</button>
+    <button class="btn icon" id="epClose" style="height:30px;width:30px">✕</button>
+  </div>
+  <div class="sp-body">
+    <div class="field">
+      <label>코드</label>
+      <input type="text" id="epChord" placeholder="예: C, Am, G7, C/E" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>음표 · 가사 <span style="font-weight:500;color:#a49a88">(반음씩 올리고 내리기)</span></label>
+      <div id="epNotes"></div>
+    </div>
+    <div class="sp-actions">
+      <button class="btn" id="epUndo">↩ 되돌리기</button>
+      <button class="btn" id="epDone">고치기 끝</button>
+    </div>
+    <div class="hint" style="padding:10px 0 4px">고친 내용은 이 기기에 자동으로 저장됩니다. 「내 악보함」에 저장해 두면 다음에 다시 열 수 있어요.</div>
+  </div>
+</div>
+
+<!-- 새 곡 -->
+<div class="modal" id="modalNew">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>새 곡 만들기</h2>
+      <button class="btn icon" data-close="modalNew">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field"><label>곡 제목</label><input type="text" id="nTitle" placeholder="예: 강릉"></div>
+      <div style="display:flex;gap:10px">
+        <div class="field" style="flex:1"><label>작사 (선택)</label><input type="text" id="nLyricist" placeholder=""></div>
+        <div class="field" style="flex:1"><label>작곡 (선택)</label><input type="text" id="nComposer" placeholder=""></div>
+      </div>
+      <div class="field">
+        <label>가사 <span style="font-weight:500;color:#a49a88">(줄바꿈 그대로 넣어 주세요)</span></label>
+        <textarea class="lyrics" id="nLyrics" placeholder="구불구불 대관령 고개&#10;그 끝에서 바라본 불빛&#10;..."></textarea>
+      </div>
+      <div class="field">
+        <label>음원 파일 (MP3 · WAV)</label>
+        <div class="drop" id="dropZone">
+          <div id="dropText"><b>파일을 끌어다 놓거나 눌러서 선택</b><br>보컬만 따로 있으면 더 정확해요. 음원은 브라우저 안에서만 분석됩니다.</div>
+          <div class="fn" id="dropFile"></div>
+          <input type="file" id="fileInput" accept="audio/*,.mp3,.wav,audio/mpeg,audio/wav" hidden>
+        </div>
+      </div>
+      <div class="field">
+        <label>음원 없이 가사만으로도 만들 수 있어요</label>
+        <div class="hint">음원을 올리지 않으면 가사만으로 빈 악보 초안을 만들고, 마디를 눌러 직접 음을 넣을 수 있습니다.</div>
+      </div>
+      <div class="sp-actions" style="padding:4px 0 0">
+        <button class="btn play" id="btnTranscribe" style="flex:1;justify-content:center;height:44px">악보 만들기</button>
+      </div>
+      <div class="steps" id="trSteps">
+        <div class="progress"><i id="trProgress"></i></div>
+        <div class="step" data-s="0"><span class="dot">1</span> 음원 읽는 중</div>
+        <div class="step" data-s="1"><span class="dot">2</span> 박자·템포 분석</div>
+        <div class="step" data-s="2"><span class="dot">3</span> 멜로디·코드 추출</div>
+        <div class="step" data-s="3"><span class="dot">4</span> 가사 음절 배치</div>
+        <div class="step" data-s="4"><span class="dot">5</span> 악보 그리기</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 내 악보함 -->
+<div class="modal" id="modalLib">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>내 악보함</h2>
+      <button class="btn icon" data-close="modalLib">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="sp-actions" style="padding:0 0 12px">
+        <button class="btn" id="libSave">현재 곡 저장</button>
+        <button class="btn" id="libExport">JSON 내보내기</button>
+        <button class="btn" id="libImport">가져오기</button>
+        <input type="file" id="libImportFile" accept=".json,application/json" hidden>
+      </div>
+      <div class="liblist" id="libList"></div>
+    </div>
+  </div>
+</div>
+
+<div id="printRoot"></div>
+
+<script src="js/glyphs.js"></script>
+<script src="js/render.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/transcribe.js"></script>
+<script src="js/sample-data.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

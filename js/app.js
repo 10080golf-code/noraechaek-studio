@@ -1,0 +1,885 @@
+/* 노래책 스튜디오 — 화면 조작 */
+(function () {
+  'use strict';
+  var SR = window.ScoreRender;
+  var LS_CUR = 'noraechaek.current.v1';
+  var LS_LIB = 'noraechaek.library.v1';
+  var LS_VIEW = 'noraechaek.view.v1';
+
+  var state = {
+    score: null,
+    view: 'sheet',
+    transpose: 0,
+    solfege: false,
+    speed: 1,
+    section: 'all',
+    loop: false,
+    melody: true,
+    chords: true,
+    metro: true,
+    playing: false,
+    selected: null
+  };
+
+  var barMap = new Map();
+  var lastMark = { bar: 0, e8: -9 };
+  var undoStack = [];
+  var saveTimer = null;
+  var layoutKey = '';
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function debounce(fn, ms) { var t; return function () { clearTimeout(t); var a = arguments; t = setTimeout(function () { fn.apply(null, a); }, ms); }; }
+
+  /* ── 저장 ───────────────────────────────────────────── */
+  function saveCurrent() {
+    if (!state.score) return;
+    try { localStorage.setItem(LS_CUR, JSON.stringify(state.score)); } catch (e) { }
+  }
+  var saveSoon = debounce(saveCurrent, 350);
+
+  function readLib() {
+    try { var v = JSON.parse(localStorage.getItem(LS_LIB) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+  }
+  function writeLib(list) {
+    try { localStorage.setItem(LS_LIB, JSON.stringify(list)); } catch (e) { toast('저장 공간이 부족해요'); }
+  }
+
+  /* ── 점수 로드/표시 ─────────────────────────────────── */
+  function loadSample() {
+    return fetch('data/gangneung.json').then(function (r) { return r.json(); })
+      .catch(function () { return window.SAMPLE_SCORE || null; });
+  }
+
+  function setScore(score, persist) {
+    if (!score) return;
+    state.score = score;
+    state.selected = null;
+    undoStack = [];
+    decorateWords(score);
+    if (persist !== false) saveCurrent();
+    renderAll();
+    renderLibrary();
+  }
+
+  function decorateWords(score) {
+    /* 가사 원문에서 '단어 첫 글자' 표시를 음표에 붙여 코드 악보에서 띄어쓰기를 살림 */
+    if (!score || !score.lyricsText) return;
+    var chars = [];
+    score.lyricsText.split(/\r?\n/).forEach(function (line) {
+      var t = String(line).replace(/[.,!?"'“”‘’()\[\]{}·…:;~\-]/g, ' ').trim();
+      if (!t) return;
+      t.split(/\s+/).forEach(function (word) {
+        for (var i = 0; i < word.length; i++) chars.push({ ch: word[i], w: i === 0 });
+      });
+    });
+    var idx = 0;
+    score.bars.forEach(function (b) {
+      (b.notes || []).forEach(function (n) {
+        if (!n.syl) { n._w = false; return; }
+        /* 글자가 어긋나면 원문 쪽을 한 칸 건너뛰며 맞춤 */
+        var guard = 0;
+        while (idx < chars.length && chars[idx].ch !== n.syl && guard < 6) { idx++; guard++; }
+        n._w = !!(chars[idx] && chars[idx].w);
+        idx++;
+        (n.extra || []).forEach(function () { idx++; });
+      });
+    });
+  }
+
+  function currentLayout() {
+    var w = window.innerWidth;
+    if (w <= 560) return { per: 2, W: 470, staff: 10 };
+    if (w <= 900) return { per: 3, W: 730, staff: 10 };
+    if (w <= 1400) return { per: 4, W: 1000, staff: 10 };
+    return { per: 4, W: 1120, staff: 10 };
+  }
+
+  function renderAll() {
+    if (!state.score) return;
+    renderHeader();
+    if (state.view === 'sheet') renderSheet();
+    else renderChordView();
+    renderSections();
+    renderNow(0);
+  }
+
+  function renderHeader() {
+    var sc = state.score;
+    $('songTitle').textContent = sc.title || '제목 없는 곡';
+    $('songSub').textContent = sc.subtitle || '노래책 악보';
+    $('barTitle').textContent = sc.title || '제목 없는 곡';
+
+    var ki = SR.shiftKey(SR.keyInfo(sc.key), state.transpose);
+    var keyTxt = ki.name.replace(' major', '');
+    var meta = $('songMeta');
+    meta.textContent = '';
+    var items = [
+      ['조성', keyTxt + (state.transpose ? ' (' + (state.transpose > 0 ? '+' : '') + state.transpose + ')' : '')],
+      ['박자', sc.timeSig || '4/4'],
+      ['빠르기', Math.round(sc.bpm) + ' BPM'],
+      ['마디', sc.bars.length + '마디']
+    ];
+    items.forEach(function (it, i) {
+      if (i) meta.appendChild(el('span', 'dot', '·'));
+      var s = el('span', null, it[0] + ' ');
+      var b = el('b', null, it[1]);
+      s.appendChild(b);
+      meta.appendChild(s);
+    });
+    var credit = [];
+    if (sc.lyricist) credit.push('작사 ' + sc.lyricist);
+    if (sc.composer) credit.push('작곡 ' + sc.composer);
+    if (sc.source && sc.source.kind === 'transcribe') credit.push('음원 자동 채보');
+    $('songCredit').textContent = credit.join('  ·  ');
+
+    $('barSub').textContent = keyTxt + ' · ' + Math.round(sc.bpm) + ' BPM · ' + sc.bars.length + '마디';
+    $('keyLabel').textContent = keyTxt;
+    $('keyLabel').title = ki.name;
+  }
+
+  function renderSheet() {
+    var host = $('score');
+    var L = currentLayout();
+    layoutKey = L.per + ':' + L.W;
+    host.style.display = '';
+    $('chordView').classList.remove('on');
+    SR.renderScore(host, state.score, {
+      staff: L.staff, barsPerSystem: L.per, width: L.W,
+      transpose: state.transpose, solfege: state.solfege
+    });
+    indexBars();
+    lastMark = { bar: 0, e8: -9 };
+    if (state.playing) { /* 하이라이트는 다음 틱에 다시 붙음 */ }
+  }
+
+  function indexBars() {
+    barMap = new Map();
+    var bars = document.querySelectorAll('#score .bar');
+    for (var i = 0; i < bars.length; i++) {
+      var no = parseInt(bars[i].getAttribute('data-bar'), 10);
+      var notes = new Map();
+      var ns = bars[i].querySelectorAll('.note');
+      for (var j = 0; j < ns.length; j++) notes.set(parseInt(ns[j].getAttribute('data-e8'), 10), ns[j]);
+      barMap.set(no, { g: bars[i], notes: notes });
+    }
+  }
+
+  function renderChordView() {
+    var host = $('chordView');
+    $('score').style.display = 'none';
+    host.classList.add('on');
+    host.textContent = '';
+    var sc = state.score;
+    var ki = SR.shiftKey(SR.keyInfo(sc.key), state.transpose);
+    var secs = (sc.sections && sc.sections.length) ? sc.sections : [{ name: '전체', from: 1, to: sc.bars.length }];
+    secs.forEach(function (sec) {
+      host.appendChild(el('div', 'csec', sec.name));
+      var prevInst = false;
+      for (var b = sec.from; b <= Math.min(sec.to, sc.bars.length); b++) {
+        var bar = sc.bars[b - 1];
+        if (!bar) continue;
+        var inst = !bar.notes || !bar.notes.length;
+        var row = el('div', 'cbar' + (inst ? ' inst' : ''));
+        row.setAttribute('data-bar', b);
+        row.appendChild(el('span', 'n', String(b)));
+        row.appendChild(el('span', 'c', SR.transposeChord(bar.chord || '', state.transpose, ki)));
+        var lyr = el('span', 'l');
+        if (inst) {
+          if (!prevInst) lyr.appendChild(el('span', 'rest', '(간주)'));
+        } else {
+          bar.notes.forEach(function (n) {
+            if (!n.syl) return;
+            var t = (n._w ? ' ' : '') + n.syl + (n.extra && n.extra.length ? n.extra.join('') : '');
+            lyr.appendChild(document.createTextNode(t));
+          });
+        }
+        prevInst = inst;
+        row.appendChild(lyr);
+        host.appendChild(row);
+      }
+    });
+  }
+
+  function renderSections() {
+    var host = $('sectionChips');
+    host.textContent = '';
+    var sc = state.score;
+    var all = el('button', 'chip' + (state.section === 'all' ? ' on' : ''), '전체');
+    all.onclick = function () { state.section = 'all'; renderSections(); };
+    host.appendChild(all);
+    (sc.sections || []).forEach(function (s, i) {
+      var b = el('button', 'chip' + (state.section === i ? ' on' : ''), s.name);
+      b.title = s.from + '~' + s.to + '마디';
+      b.onclick = function () { state.section = i; renderSections(); };
+      host.appendChild(b);
+    });
+  }
+
+  /* ── 재생 ───────────────────────────────────────────── */
+  function sectionRange() {
+    var sc = state.score;
+    if (state.section === 'all' || !sc.sections || !sc.sections[state.section]) return { from: 1, to: sc.bars.length };
+    var s = sc.sections[state.section];
+    return { from: s.from, to: Math.min(s.to, sc.bars.length) };
+  }
+
+  function play(fromBar) {
+    if (!state.score) return;
+    var r = fromBar ? { from: fromBar, to: fromBar } : sectionRange();
+    var opts = {
+      fromBar: r.from, toBar: r.to, speed: state.speed,
+      melody: state.melody, chords: state.chords, metro: state.metro,
+      loop: fromBar ? false : state.loop, transpose: state.transpose
+    };
+    state.playing = true;
+    updatePlayButtons();
+    Player.play(state.score, opts, onTick);
+  }
+
+  function stop() {
+    state.playing = false;
+    Player.stop();
+    updatePlayButtons();
+    clearMark();
+  }
+
+  function togglePlay() {
+    if (state.playing) stop(); else play();
+  }
+
+  function updatePlayButtons() {
+    var label = state.playing ? '정지' : '재생';
+    var icon = state.playing ? '■' : '▶';
+    $('playText').textContent = label;
+    $('playIcon').textContent = icon;
+    $('playIconM').textContent = icon;
+    $('btnPlay').classList.toggle('playing', state.playing);
+  }
+
+  function onTick(info) {
+    if (info.stopped) { state.playing = false; updatePlayButtons(); clearMark(); return; }
+    if (!info.bar) return;
+    mark(info.bar, info.e8);
+    var pct = info.duration ? Math.min(100, Math.round(info.elapsed / info.duration * 100)) : 0;
+    $('nowBar').style.width = pct + '%';
+    var sec = currentSectionName(info.bar);
+    $('posBar').textContent = info.bar + '마디';
+    $('posSec').textContent = sec || '';
+    $('nowText').textContent = sec ? sec + ' · ' + info.bar + '마디' : info.bar + '마디';
+  }
+
+  function currentSectionName(bar) {
+    var s = SR.sectionAt(state.score, bar);
+    if (s) return s.name;
+    var secs = state.score.sections || [];
+    for (var i = secs.length - 1; i >= 0; i--) if (bar >= secs[i].from && bar <= secs[i].to) return secs[i].name;
+    return '';
+  }
+
+  function clearMark() {
+    document.querySelectorAll('#score .bar.cur').forEach(function (e) { e.classList.remove('cur'); });
+    document.querySelectorAll('#score .note.on').forEach(function (e) { e.classList.remove('on'); });
+    document.querySelectorAll('#chordView .cbar.cur').forEach(function (e) { e.classList.remove('cur'); });
+    lastMark = { bar: 0, e8: -9 };
+  }
+
+  function mark(barNo, e8) {
+    if (state.view === 'chord') {
+      if (lastMark.bar !== barNo) {
+        document.querySelectorAll('#chordView .cbar.cur').forEach(function (e) { e.classList.remove('cur'); });
+        var row = document.querySelector('#chordView .cbar[data-bar="' + barNo + '"]');
+        if (row) {
+          row.classList.add('cur');
+          var r = row.getBoundingClientRect();
+          if (r.top < 90 || r.bottom > window.innerHeight - 70) row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+        lastMark = { bar: barNo, e8: -9 };
+      }
+      return;
+    }
+    if (lastMark.bar !== barNo) {
+      var prev = barMap.get(lastMark.bar);
+      if (prev) prev.g.classList.remove('cur');
+      var cur = barMap.get(barNo);
+      if (cur) {
+        cur.g.classList.add('cur');
+        var bb = cur.g.getBoundingClientRect();
+        if (bb.top < 130 || bb.bottom > window.innerHeight - 60) {
+          var sys = cur.g.ownerSVGElement;
+          if (sys) sys.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      }
+      lastMark.bar = barNo;
+      lastMark.e8 = -9;
+      document.querySelectorAll('#chordView .cbar.cur').forEach(function (e) { e.classList.remove('cur'); });
+    }
+    if (lastMark.e8 !== e8) {
+      var b = barMap.get(barNo);
+      if (b) {
+        var old = b.notes.get(lastMark.e8);
+        if (old) old.classList.remove('on');
+        var nu = b.notes.get(e8);
+        if (nu) nu.classList.add('on');
+      }
+      lastMark.e8 = e8;
+    }
+    var sec = currentSectionName(barNo);
+    $('posBar').textContent = barNo + '마디';
+    $('posSec').textContent = sec || '';
+  }
+
+  function renderNow() {
+    $('nowBar').style.width = '0%';
+    $('nowText').textContent = '마디를 누르면 그 마디를 바로 고칠 수 있어요';
+    $('posBar').textContent = '준비';
+    $('posSec').textContent = '';
+  }
+
+  /* ── 마디 수정 ──────────────────────────────────────── */
+  function openEditor(barNo) {
+    var bar = state.score.bars[barNo - 1];
+    if (!bar) return;
+    state.selected = barNo;
+    $('epTitle').textContent = barNo + '마디 수정';
+    $('epChord').value = bar.chord || '';
+    $('epChord').oninput = function () {
+      pushUndo();
+      bar.chord = this.value.trim();
+      saveSoon();
+      renderAfterEdit();
+    };
+    renderNoteEditor(bar);
+    $('editPanel').classList.add('open');
+  }
+
+  function renderNoteEditor(bar) {
+    var host = $('epNotes');
+    host.textContent = '';
+    if (!bar.notes || !bar.notes.length) {
+      host.appendChild(el('div', 'hint', '이 마디에는 음표가 없습니다. 아래 버튼으로 음표를 넣어 보세요.'));
+    }
+    (bar.notes || []).forEach(function (n, i) {
+      var row = el('div', 'noteedit');
+      var top = el('div', 'top');
+      var disp = n.midi + 12 * (state.score.displayOctave || 0);
+      top.appendChild(el('span', 'pitch', SR.pitchName(disp)));
+
+      var down = el('button', 'mini', '♭');
+      down.title = '반음 내리기';
+      down.onclick = function () { pushUndo(); n.midi -= 1; afterNoteEdit(bar); };
+      var up = el('button', 'mini', '♯');
+      up.title = '반음 올리기';
+      up.onclick = function () { pushUndo(); n.midi += 1; afterNoteEdit(bar); };
+      var sy = document.createElement('input');
+      sy.className = 'syl';
+      sy.value = (n.syl || '') + (n.extra && n.extra.length ? n.extra.join('') : '');
+      sy.placeholder = '가사';
+      sy.oninput = function () {
+        pushUndo();
+        n.syl = this.value.slice(0, 1) || null;
+        n.extra = this.value.length > 1 ? this.value.slice(1).split('') : [];
+        saveSoon(); renderAfterEdit();
+      };
+      var rest = el('button', 'mini', '쉼');
+      rest.title = '쉼표로 바꾸기(음표 지우기)';
+      rest.onclick = function () {
+        pushUndo();
+        bar.notes.splice(i, 1);
+        saveSoon();
+        renderAfterEdit();
+        renderNoteEditor(bar);
+      };
+      top.appendChild(down); top.appendChild(up); top.appendChild(sy); top.appendChild(rest);
+      row.appendChild(top);
+      var sub = el('div', 'hint', '박 ' + (Math.floor(n.e8 / 2) + 1) + '의 ' + (n.e8 % 2 === 0 ? '앞' : '뒤') + ' · 길이 ' + (n.dur || 1) + '/8');
+      row.appendChild(sub);
+      host.appendChild(row);
+    });
+
+    var add = el('button', 'btn', '＋ 음표 추가');
+    add.style.marginTop = '4px';
+    add.onclick = function () {
+      pushUndo();
+      var used = (bar.notes || []).map(function (n) { return n.e8; });
+      var slot = 0;
+      while (used.indexOf(slot) >= 0) slot += 2;
+      if (slot >= 8) slot = 0;
+      var last = bar.notes && bar.notes.length ? bar.notes[bar.notes.length - 1].midi : 60;
+      bar.notes.push({ e8: slot, dur: 2, midi: last, syl: null, extra: [] });
+      bar.notes.sort(function (a, b) { return a.e8 - b.e8; });
+      saveSoon();
+      renderAfterEdit();
+      renderNoteEditor(bar);
+    };
+    host.appendChild(add);
+  }
+
+  function afterNoteEdit(bar) {
+    saveSoon();
+    renderAfterEdit();
+    renderNoteEditor(bar);
+    var last = bar.notes[bar.notes.length - 1];
+  }
+
+  function pushUndo() {
+    if (!state.score) return;
+    undoStack.push(JSON.stringify(state.score));
+    if (undoStack.length > 40) undoStack.shift();
+  }
+
+  function undo() {
+    if (!undoStack.length) { toast('되돌릴 내용이 없어요'); return; }
+    var s = undoStack.pop();
+    state.score = JSON.parse(s);
+    saveCurrent();
+    renderAll();
+    var barNo = state.selected;
+    if (barNo) {
+      var bar = state.score.bars[barNo - 1];
+      if (bar) { $('epChord').value = bar.chord || ''; renderNoteEditor(bar); }
+    }
+  }
+
+  function closeEditor() {
+    $('editPanel').classList.remove('open');
+    state.selected = null;
+    document.querySelectorAll('#score .bar.cur').forEach(function (e) { e.classList.remove('cur'); });
+  }
+
+  function renderAfterEdit() {
+    if (state.view === 'sheet') renderSheet();
+    else renderChordView();
+    renderHeader();
+  }
+
+  var reflow = debounce(function () {
+    var L = currentLayout();
+    if (L.per + ':' + L.W !== layoutKey) renderAll();
+  }, 180);
+
+  /* ── 인쇄용 PDF ─────────────────────────────────────── */
+  function buildPrint() {
+    var NS = 'http://www.w3.org/2000/svg';
+    var root = $('printRoot');
+    root.textContent = '';
+    var sc = state.score;
+    if (!sc) return;
+
+    var S = 20, W = 1700;
+    var H = Math.round(W * 273 / 186);
+    var groups = SR.groupBars(sc, 4);
+    var opt = { transpose: state.transpose, solfege: state.solfege, print: true };
+    var systems = groups.map(function (bs) { return SR.buildSystem(sc, bs, S, W, opt); });
+    var maxW = W;
+    systems.forEach(function (s) { maxW = Math.max(maxW, s.width); });
+    if (maxW > W + 1) systems = groups.map(function (bs) { return SR.buildSystem(sc, bs, S, maxW, opt); });
+
+    var HEADER = 330, MARGIN = 46, FOOT = 40;
+    var pages = [], cur = [], used = 0;
+    systems.forEach(function (sys) {
+      var limit = H - FOOT - MARGIN - (pages.length === 0 ? HEADER : 34);
+      if (cur.length && used + sys.height > limit) { pages.push(cur); cur = []; used = 0; }
+      cur.push(sys);
+      used += sys.height + 0.12 * S;
+    });
+    if (cur.length) pages.push(cur);
+
+    var ki = SR.shiftKey(SR.keyInfo(sc.key), state.transpose);
+    var keyTxt = ki.name.replace(' major', '');
+    var d = new Date();
+    var dateTxt = d.getFullYear() + '.' + ('0' + (d.getMonth() + 1)).slice(-2) + '.' + ('0' + d.getDate()).slice(-2);
+
+    pages.forEach(function (sysList, pi) {
+      var page = document.createElement('div');
+      page.className = 'print-page';
+      page.setAttribute('data-page', pi + 1);
+      var svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 ' + maxW + ' ' + H);
+      svg.setAttribute('width', '100%');
+      svg.setAttribute('height', '100%');
+      svg.setAttribute('preserveAspectRatio', 'xMidYMin meet');
+      page.appendChild(svg);
+
+      function T(x, y, str, size, cls, anchor, weight) {
+        var t = document.createElementNS(NS, 'text');
+        t.setAttribute('x', x); t.setAttribute('y', y);
+        t.setAttribute('font-size', size);
+        if (anchor) t.setAttribute('text-anchor', anchor);
+        if (cls) t.setAttribute('class', cls);
+        if (weight) t.setAttribute('font-weight', weight);
+        t.textContent = str;
+        svg.appendChild(t);
+        return t;
+      }
+
+      var y = MARGIN;
+      if (pi === 0) {
+        T(maxW / 2, MARGIN + 74, sc.title || '제목 없는 곡', 62, 'songtitle', 'middle', 800).setAttribute('font-family', "'Nanum Myeongjo','Noto Serif KR',serif");
+        T(maxW / 2, MARGIN + 112, (sc.subtitle || '노래책 악보').replace(' · AI 자동 채보 초안', ''), 24, 'songmeta', 'middle');
+        var metaTxt = '조성 ' + keyTxt + '   ·   박자 ' + (sc.timeSig || '4/4') + '   ·   빠르기 ' + Math.round(sc.bpm) + ' BPM   ·   ' + sc.bars.length + '마디';
+        T(maxW / 2, MARGIN + 150, metaTxt, 23, 'songmeta', 'middle');
+        var credit = [sc.lyricist ? '작사 ' + sc.lyricist : '', sc.composer ? '작곡 ' + sc.composer : ''].filter(Boolean).join('   ·   ');
+        if (credit) T(maxW / 2, MARGIN + 180, credit, 21, 'songmeta', 'middle');
+        var rule = document.createElementNS(NS, 'line');
+        rule.setAttribute('x1', MARGIN); rule.setAttribute('x2', maxW - MARGIN);
+        rule.setAttribute('y1', MARGIN + 212); rule.setAttribute('y2', MARGIN + 212);
+        rule.setAttribute('stroke', '#c9bda3'); rule.setAttribute('stroke-width', '1.4');
+        svg.appendChild(rule);
+        y = MARGIN + HEADER;
+      } else {
+        T(maxW / 2, 48, (sc.title || '') + ' — 노래책 악보', 20, 'songmeta', 'middle');
+        y = 92;
+      }
+
+      sysList.forEach(function (sys) {
+        var g = document.createElementNS(NS, 'g');
+        g.setAttribute('transform', 'translate(0 ' + round2(y - sys.topY) + ')');
+        g.appendChild(sys.g);
+        svg.appendChild(g);
+        y += sys.height + 0.12 * S;
+      });
+
+      T(maxW / 2, H - 26, '노래책 스튜디오 · AI 자동 채보 초안 · ' + dateTxt, 18, 'songmeta', 'middle');
+      T(maxW - MARGIN, H - 26, String(pi + 1), 18, 'songmeta', 'end');
+      root.appendChild(page);
+    });
+  }
+
+  function round2(v) { return Math.round(v * 100) / 100; }
+
+  function doPrint() {
+    buildPrint();
+    setTimeout(function () { window.print(); }, 60);
+  }
+
+  /* ── 새 곡/채보 ─────────────────────────────────────── */
+  var pickedFile = null;
+
+  function setProgress(p, label) {
+    $('trProgress').style.width = Math.round(p * 100) + '%';
+    var idx = Math.min(4, Math.floor(p * 5));
+    document.querySelectorAll('#trSteps .step').forEach(function (s) {
+      var n = parseInt(s.getAttribute('data-s'), 10);
+      s.classList.toggle('done', n < idx || p >= 1);
+      s.classList.toggle('act', n === idx && p < 1);
+    });
+    if (label) {
+      var act = document.querySelector('#trSteps .step.act');
+      if (act) act.setAttribute('data-label', label);
+    }
+  }
+
+  function startTranscribe() {
+    var title = $('nTitle').value.trim();
+    if (!title) { toast('곡 제목을 넣어 주세요'); $('nTitle').focus(); return; }
+    var meta = {
+      title: title,
+      lyricist: $('nLyricist').value.trim(),
+      composer: $('nComposer').value.trim(),
+      lyrics: $('nLyrics').value,
+      fileName: pickedFile ? pickedFile.name : ''
+    };
+    $('trSteps').classList.add('on');
+    setProgress(0.02, '음원 읽는 중');
+    $('btnTranscribe').disabled = true;
+    $('btnTranscribe').textContent = '만드는 중…';
+
+    var done = function (score) {
+      score.lyricsText = meta.lyrics;
+      setScore(score, true);
+      $('btnTranscribe').disabled = false;
+      $('btnTranscribe').textContent = '악보 만들기';
+      $('trSteps').classList.remove('on');
+      closeModal('modalNew');
+      setProgress(1);
+      document.querySelector('.wrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      toast('「' + score.title + '」 악보를 만들었어요 · ' + score.bars.length + '마디');
+    };
+
+    if (!pickedFile) {
+      setTimeout(function () { done(Transcribe.blankScore(meta)); }, 250);
+      return;
+    }
+    if (pickedFile.size > 60 * 1024 * 1024) { toast('60MB 이하 파일을 권장해요'); }
+
+    Transcribe.transcribe(pickedFile, meta, function (p) { setProgress(p); })
+      .then(done)
+      .catch(function (err) {
+        console.error(err);
+        $('btnTranscribe').disabled = false;
+        $('btnTranscribe').textContent = '악보 만들기';
+        toast('음원을 분석하지 못했어요. 다른 파일로 시도해 주세요');
+      });
+  }
+
+  /* ── 악보함 ─────────────────────────────────────────── */
+  function renderLibrary() {
+    var host = $('libList');
+    if (!host) return;
+    host.textContent = '';
+    var lib = readLib();
+    if (!lib.length) { host.appendChild(el('div', 'empty', '저장한 악보가 없습니다.')); return; }
+    lib.slice().reverse().forEach(function (item) {
+      var row = el('div', 'libitem');
+      var t = el('div', 't');
+      t.appendChild(el('b', null, item.title || '제목 없음'));
+      var d = new Date(item.updatedAt);
+      t.appendChild(el('small', null, (item.score.bars ? item.score.bars.length : 0) + '마디 · ' + d.toLocaleDateString('ko-KR') + ' ' + d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })));
+      row.appendChild(t);
+      var open = el('button', null, '열기');
+      open.onclick = function () { setScore(JSON.parse(JSON.stringify(item.score)), true); closeModal('modalLib'); toast('「' + (item.title || '곡') + '」 불러왔어요'); };
+      var del = el('button', 'del', '삭제');
+      del.onclick = function () {
+        if (!confirm('이 악보를 지울까요?')) return;
+        writeLib(readLib().filter(function (x) { return x.id !== item.id; }));
+        renderLibrary();
+      };
+      row.appendChild(open); row.appendChild(del);
+      host.appendChild(row);
+    });
+  }
+
+  function saveToLibrary() {
+    if (!state.score) return;
+    var lib = readLib();
+    var item = { id: state.score.id || ('song_' + Date.now()), title: state.score.title, updatedAt: new Date().toISOString(), score: state.score };
+    var i = lib.findIndex(function (x) { return x.id === item.id; });
+    if (i >= 0) lib[i] = item; else lib.push(item);
+    writeLib(lib);
+    renderLibrary();
+    toast('「' + state.score.title + '」 내 악보함에 저장했어요');
+  }
+
+  function exportJSON() {
+    if (!state.score) return;
+    var blob = new Blob([JSON.stringify(state.score, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (state.score.title || 'score') + '.json';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    toast('JSON 파일로 내보냈어요');
+  }
+
+  function importJSON(file) {
+    var fr = new FileReader();
+    fr.onload = function () {
+      try {
+        var s = JSON.parse(fr.result);
+        if (!s.bars) throw new Error('bad');
+        if (!s.sections) s.sections = [];
+        setScore(s, true);
+        closeModal('modalLib');
+        toast('악보를 가져왔어요');
+      } catch (e) { toast('악보 JSON이 아니에요'); }
+    };
+    fr.readAsText(file);
+  }
+
+  /* ── UI 연결 ────────────────────────────────────────── */
+  function openModal(id) { $(id).classList.add('open'); }
+  function closeModal(id) { $(id).classList.remove('open'); }
+
+  function toast(msg) {
+    var t = document.getElementById('toast');
+    if (!t) {
+      t = el('div', null, '');
+      t.id = 'toast';
+      t.style.cssText = 'position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(10px);background:rgba(30,24,16,.92);color:#fff;font-size:12.5px;font-weight:700;padding:10px 16px;border-radius:20px;z-index:200;opacity:0;transition:.25s;max-width:86vw;text-align:center;pointer-events:none;box-shadow:0 10px 24px -12px rgba(0,0,0,.5)';
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    requestAnimationFrame(function () { t.style.opacity = '1'; t.style.transform = 'translateX(-50%) translateY(0)'; });
+    clearTimeout(t._tm);
+    t._tm = setTimeout(function () { t.style.opacity = '0'; t.style.transform = 'translateX(-50%) translateY(10px)'; }, 2400);
+  }
+
+  function bind() {
+    $('btnPlay').onclick = togglePlay;
+    $('btnPlayM').onclick = togglePlay;
+
+    $('keyDown').onclick = function () { shiftKey(-1); };
+    $('keyUp').onclick = function () { shiftKey(1); };
+    var resetKey = function () { if (state.transpose) { state.transpose = 0; afterKeyChange(); toast('원래 키로 돌아왔어요'); } };
+    $('btnResetKey').onclick = resetKey;
+    $('keyLabel').onclick = resetKey;
+
+    $('speed').onchange = function () {
+      state.speed = parseFloat(this.value) || 1;
+      if (state.playing) { stop(); play(); }
+    };
+
+    $('viewTabs').onclick = function (e) {
+      var b = e.target.closest('button[data-view]');
+      if (!b) return;
+      state.view = b.getAttribute('data-view');
+      Array.prototype.forEach.call(this.querySelectorAll('button'), function (x) { x.classList.toggle('on', x === b); });
+ApplyView();
+    };
+
+    $('btnSolfege').onclick = function () {
+      state.solfege = !state.solfege;
+      this.classList.toggle('on', state.solfege);
+      localStorage.setItem(LS_VIEW, JSON.stringify({ solfege: state.solfege }));
+      if (state.view === 'sheet') renderSheet();
+    };
+
+    $('btnPrint').onclick = doPrint;
+    $('miPrint').onclick = doPrint;
+
+    $('btnMenu').onclick = function (e) {
+      e.stopPropagation();
+      $('menu').classList.toggle('open');
+    };
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest('.more')) $('menu').classList.remove('open');
+      if (!e.target.closest('#practicePanel') && !e.target.closest('#btnPractice') && !e.target.closest('#btnPracticeM')) {
+        $('practicePanel').classList.remove('open');
+      }
+    });
+
+    $('btnPractice').onclick = function (e) {
+      e.stopPropagation();
+      $('practicePanel').classList.toggle('open');
+    };
+    $('btnPracticeM').onclick = function (e) {
+      e.stopPropagation();
+      $('practicePanel').classList.toggle('open');
+    };
+
+    $('practicePanel').addEventListener('click', function (e) { e.stopPropagation(); });
+    $('menu').addEventListener('click', function (e) { e.stopPropagation(); });
+
+    $('tgMelody').onclick = function () { state.melody = !state.melody; this.classList.toggle('on', state.melody); if (state.playing) { stop(); play(); } };
+    $('tgChords').onclick = function () { state.chords = !state.chords; this.classList.toggle('on', state.chords); if (state.playing) { stop(); play(); } };
+    $('tgMetro').onclick = function () { state.metro = !state.metro; this.classList.toggle('on', state.metro); if (state.playing) { stop(); play(); } };
+    $('tgLoop').onclick = function () { state.loop = !state.loop; this.classList.toggle('on', state.loop); };
+    $('tgChords').classList.toggle('on', state.chords);
+
+    $('miNew').onclick = function () { $('menu').classList.remove('open'); openModal('modalNew'); };
+    $('miLib').onclick = function () { $('menu').classList.remove('open'); renderLibrary(); openModal('modalLib'); };
+    $('miSample').onclick = function () {
+      $('menu').classList.remove('open');
+      loadSample().then(function (s) { if (s) { setScore(s, true); toast('「강릉」 기본 악보를 열었어요'); } });
+    };
+    $('miHelp').onclick = function () { $('menu').classList.remove('open'); toast('음원·가사를 올리면 악보가 만들어집니다. 마디를 누르면 수정, PDF로 인쇄하세요.'); };
+
+    document.querySelectorAll('[data-close]').forEach(function (b) {
+      b.onclick = function () { closeModal(b.getAttribute('data-close')); };
+    });
+    document.querySelectorAll('.modal').forEach(function (m) {
+      m.addEventListener('click', function (e) { if (e.target === m) m.classList.remove('open'); });
+    });
+
+    $('dropZone').onclick = function () { $('fileInput').click(); };
+    $('fileInput').onchange = function () {
+      var f = this.files && this.files[0];
+      if (f) pickFile(f);
+    };
+    ['dragover', 'dragenter'].forEach(function (ev) {
+      $('dropZone').addEventListener(ev, function (e) { e.preventDefault(); this.classList.add('hover'); });
+    });
+    ['dragleave', 'drop'].forEach(function (ev) {
+      $('dropZone').addEventListener(ev, function (e) { e.preventDefault(); this.classList.remove('hover'); });
+    });
+    $('dropZone').addEventListener('drop', function (e) {
+      var f = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) pickFile(f);
+    });
+    $('btnTranscribe').onclick = startTranscribe;
+
+    $('libSave').onclick = saveToLibrary;
+    $('libExport').onclick = exportJSON;
+    $('libImport').onclick = function () { $('libImportFile').click(); };
+    $('libImportFile').onchange = function () { if (this.files[0]) importJSON(this.files[0]); };
+
+    $('epClose').onclick = closeEditor;
+    $('epDone').onclick = closeEditor;
+    $('epUndo').onclick = undo;
+    $('epPlay').onclick = function () {
+      if (!state.selected) return;
+      stop();
+      play(state.selected);
+    };
+
+    $('score').addEventListener('click', function (e) {
+      var barEl = e.target.closest('.bar');
+      if (!barEl) return;
+      openEditor(parseInt(barEl.getAttribute('data-bar'), 10));
+    });
+    $('chordView').addEventListener('click', function (e) {
+      var row = e.target.closest('.cbar');
+      if (!row) return;
+      openEditor(parseInt(row.getAttribute('data-bar'), 10));
+    });
+
+    window.addEventListener('resize', reflow);
+    window.addEventListener('beforeprint', function () { if (!document.querySelector('#printRoot .print-page')) buildPrint(); });
+  }
+
+  function pickFile(f) {
+    pickedFile = f;
+    $('dropFile').textContent = f.name + ' · ' + (f.size / 1048576).toFixed(1) + 'MB';
+    if (!$('nTitle').value) {
+      $('nTitle').value = f.name.replace(/\.[^.]+$/, '').replace(/^_/, '');
+    }
+  }
+
+  function ApplyView() {
+    if (state.view === 'sheet') renderSheet();
+    else renderChordView();
+    document.querySelectorAll('#viewTabs button').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-view') === state.view);
+    });
+  }
+
+  function shiftKey(n) {
+    var t = state.transpose + n;
+    if (t < -12 || t > 12) { toast('키는 ±12반음까지 조절할 수 있어요'); return; }
+    state.transpose = t;
+    afterKeyChange();
+  }
+
+  function afterKeyChange() {
+    if (state.playing) { stop(); }
+    renderHeader();
+    if (state.view === 'sheet') renderSheet(); else renderChordView();
+  }
+
+  /* ── 시작 ───────────────────────────────────────────── */
+  function init() {
+    bind();
+    try {
+      var v = JSON.parse(localStorage.getItem(LS_VIEW) || '{}');
+      if (v.solfege) { state.solfege = true; $('btnSolfege').classList.add('on'); }
+    } catch (e) { }
+
+    var cur = null;
+    try { var raw = localStorage.getItem(LS_CUR); if (raw) cur = JSON.parse(raw); } catch (e) { }
+    if (cur && cur.bars && cur.bars.length) {
+      setScore(cur, false);
+    } else {
+      loadSample().then(function (s) {
+        if (s) setScore(s, true);
+        else toast('기본 악보를 불러오지 못했어요');
+      });
+    }
+    renderLibrary();
+    setProgress(0);
+  }
+
+  window.NoraeApp = {
+    state: state, buildPrint: buildPrint, setScore: setScore, renderAll: renderAll,
+    openEditor: openEditor, play: play, stop: stop, saveToLibrary: saveToLibrary,
+    loadSample: loadSample, toast: toast
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();

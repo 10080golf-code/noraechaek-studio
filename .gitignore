@@ -1,0 +1,12 @@
+# 테스트·임시 산출물은 저장소에 올리지 않습니다. (원본: work_noraechaek_web/)
+shots/
+test/
+test_web.py
+__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
+.venv/
+node_modules/
+.env
+.env.*
