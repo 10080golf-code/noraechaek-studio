@@ -1,7 +1,21 @@
-# 배포 안내 (Vercel · GitHub)
+# 배포 안내 (GitHub Pages · Vercel)
 
 `work_noraechaek_web/`는 **빌드가 필요 없는 순수 정적 사이트**입니다.
 `index.html` 하나를 열면 되고, 서버 코드·환경변수·DB가 없습니다.
+
+---
+
+## 0. 지금 쓰는 배포 (GitHub Pages)
+
+| 항목 | 값 |
+|---|---|
+| 라이브 | <https://10080golf-code.github.io/noraechaek-studio/> |
+| 저장소 | <https://github.com/10080golf-code/noraechaek-studio> (public) |
+| 설정 | Settings → Pages → Deploy from a branch → `main` / `/ (root)` |
+| 원본 고친 뒤 반영 | `sh repos/push_noraechaek.sh` (동기화 → 커밋 → 푸시 → Pages 자동 재배포) |
+
+공개(public) 저장소여야 Pages가 켜집니다. 푸시 후 1~2분이면 새 버전이 올라갑니다.
+아래 1~2번(Vercel)은 나중에 다른 곳에 올릴 때 쓰는 대안입니다.
 
 ---
 
