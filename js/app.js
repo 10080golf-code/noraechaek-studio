@@ -105,6 +105,8 @@
 
   function setScore(score, persist) {
     if (!score) return;
+    var empty = $('emptyState'); if (empty) empty.classList.remove('on');
+    var sheet = $('sheet'); if (sheet) sheet.style.display = '';
     state.score = score;
     state.selected = null;
     undoStack = [];
@@ -444,8 +446,8 @@
         n.extra = this.value.length > 1 ? this.value.slice(1).split('') : [];
         saveSoon(); renderAfterEdit();
       };
-      var rest = el('button', 'mini', '쉼');
-      rest.title = '쉼표로 바꾸기(음표 지우기)';
+      var rest = el('button', 'mini', '삭제');
+      rest.title = '이 음표 지우기(쉼표로 바꾸기)';
       rest.onclick = function () {
         pushUndo();
         bar.notes.splice(i, 1);
@@ -719,6 +721,111 @@
   }
 
   /* ── 악보함 ─────────────────────────────────────────── */
+  /* 곡 하나를 이 기기·내 악보함·서버에서 지웁니다.
+     지금 열려 있는 곡이면 화면도 정리하고, 악보함의 다음 곡으로 넘어갑니다. */
+  function deleteScoreById(id, title) {
+    if (!id) return false;
+    var isCurrent = !!(state.score && state.score.id === id);
+    writeLib(readLib().filter(function (x) { return x && x.id !== id; }));
+    if (Cloud && Cloud.isLoggedIn()) Cloud.deleteScore(id);
+    if (!isCurrent) {
+      renderLibrary();
+      toast('「' + (title || '곡') + '」을 내 악보함에서 지웠어요');
+      return true;
+    }
+    if (state.playing) stop();
+    closeEditor();
+    try { localStorage.removeItem(LS_CUR); } catch (e) { }
+    state.score = null;
+    state.selected = null;
+    undoStack = [];
+    renderLibrary();
+    var nextTitle = openLatestLibraryScore();
+    toast('「' + (title || '곡') + '」을 지웠어요' +
+      (nextTitle ? ' · 「' + nextTitle + '」을 열었어요' : ' · 악보함이 비었어요'));
+    return true;
+  }
+
+  /* 악보함에서 가장 최근에 고친 곡을 엽니다. 남은 곡이 없으면 빈 안내 화면으로. */
+  function openLatestLibraryScore() {
+    var lib = readLib(), next = null, best = -1;
+    lib.forEach(function (x) {
+      if (!x || !x.score || !x.score.bars || !x.score.bars.length) return;
+      var t = Date.parse(x.updatedAt || '') || 0;
+      if (!next || t > best) { next = x; best = t; }
+    });
+    if (!next) { showEmpty(); return ''; }
+    var copy = JSON.parse(JSON.stringify(next.score));
+    setScore(copy, false);
+    ensureId(copy);
+    /* 열기만 했을 때는 수정 시각을 바꾸지 않고 현재 곡만 기억합니다 */
+    try { localStorage.setItem(LS_CUR, JSON.stringify(copy)); } catch (e) { }
+    return copy.title || '곡';
+  }
+
+  /* 지울 곡이 하나도 남지 않았을 때의 빈 화면 */
+  function showEmpty() {
+    if (state.playing) stop();
+    state.score = null;
+    state.selected = null;
+    undoStack = [];
+    $('score').textContent = '';
+    $('score').style.display = 'none';
+    $('chordView').textContent = '';
+    $('chordView').classList.remove('on');
+    $('sheet').style.display = 'none';
+    $('emptyState').classList.add('on');
+    $('barTitle').textContent = '노래책 스튜디오';
+    $('barSub').textContent = '';
+    $('sectionChips').textContent = '';
+    $('nowBar').style.width = '0%';
+    $('nowText').textContent = '악보가 없습니다';
+    $('posBar').textContent = '준비';
+    $('posSec').textContent = '';
+  }
+
+  /* 지금 보고 있는 곡을 통째로 지웁니다(이 기기 · 내 악보함 · 서버). */
+  function deleteCurrentScore() {
+    var sc = state.score;
+    if (!sc || !sc.bars || !sc.bars.length) { toast('지울 곡이 없어요'); return false; }
+    var id = ensureId(sc);
+    var title = sc.title || '제목 없음';
+    if (!confirm('현재 곡 「' + title + '」을(를) 지울까요?\n내 악보함과 이 기기에서 지워지고, 로그인했다면 서버에서도 지워집니다.')) return false;
+    return deleteScoreById(id, title);
+  }
+
+  /* 이 마디를 통째로 지우고 뒤 마디 번호·구간 범위를 당깁니다(최소 1마디는 남깁니다). */
+  function deleteBar(barNo) {
+    var sc = state.score;
+    if (!sc || !sc.bars || !sc.bars.length) return false;
+    if (sc.bars.length <= 1) { toast('마디는 최소 1개는 남겨야 해요 · 지금은 마지막 마디입니다'); return false; }
+    barNo = parseInt(barNo, 10);
+    if (!barNo || barNo < 1 || barNo > sc.bars.length) return false;
+    if (!confirm(barNo + '마디를 지울까요?\n이 마디가 통째로 빠지고, 뒤 마디 번호가 하나씩 당겨집니다.')) return false;
+    pushUndo();
+    sc.bars.splice(barNo - 1, 1);
+    sc.bars.forEach(function (b, i) { b.bar = i + 1; });
+    if (Array.isArray(sc.sections)) {
+      var kept = [];
+      sc.sections.forEach(function (s) {
+        if (!s) return;
+        if (s.from > barNo) s.from -= 1;
+        if (s.to >= barNo) s.to -= 1;
+        if (s.to < s.from) return;          /* 통째로 빠진 구간은 뺍니다 */
+        kept.push(s);
+      });
+      sc.sections = kept;
+    }
+    if (state.section !== 'all' && state.section >= sc.sections.length) state.section = 'all';
+    state.selected = null;
+    closeEditor();
+    saveCurrent();
+    renderAll();
+    renderLibrary();
+    toast(barNo + '마디를 지웠어요 · 이제 ' + sc.bars.length + '마디');
+    return true;
+  }
+
   function renderLibrary() {
     var host = $('libList');
     if (!host) return;
@@ -736,10 +843,8 @@
       open.onclick = function () { replaceScore(JSON.parse(JSON.stringify(item.score)), true); closeModal('modalLib'); toast('「' + (item.title || '곡') + '」 불러왔어요'); };
       var del = el('button', 'del', '삭제');
       del.onclick = function () {
-        if (!confirm('이 악보를 지울까요? 이 기기에서 지워지고, 로그인했다면 서버에서도 지워집니다.')) return;
-        writeLib(readLib().filter(function (x) { return x.id !== item.id; }));
-        if (Cloud && Cloud.isLoggedIn()) Cloud.deleteScore(item.id);
-        renderLibrary();
+        if (!confirm('「' + (item.title || '곡') + '」 악보를 지울까요?\n이 기기에서 지워지고, 로그인했다면 서버에서도 지워집니다.')) return;
+        deleteScoreById(item.id, item.title || '곡');
       };
       row.appendChild(open); row.appendChild(del);
       host.appendChild(row);
@@ -985,6 +1090,7 @@ ApplyView();
 
     $('miNew').onclick = function () { $('menu').classList.remove('open'); openModal('modalNew'); };
     $('miLib').onclick = function () { $('menu').classList.remove('open'); renderLibrary(); openModal('modalLib'); };
+    $('miDelete').onclick = function () { $('menu').classList.remove('open'); deleteCurrentScore(); };
     $('miSample').onclick = function () {
       $('menu').classList.remove('open');
       loadSample().then(function (s) { if (s) { replaceScore(s, true); toast('「강릉」 기본 악보를 열었어요'); } });
@@ -1023,6 +1129,11 @@ ApplyView();
     $('epClose').onclick = closeEditor;
     $('epDone').onclick = closeEditor;
     $('epUndo').onclick = undo;
+    $('epDelBar').onclick = function () { if (state.selected) deleteBar(state.selected); };
+    $('esNew').onclick = function () { openModal('modalNew'); };
+    $('esSample').onclick = function () {
+      loadSample().then(function (s) { if (s) { setScore(s, true); toast('「강릉」 기본 악보를 열었어요'); } });
+    };
     $('epPlay').onclick = function () {
       if (!state.selected) return;
       stop();
@@ -1115,6 +1226,8 @@ ApplyView();
     state: state, buildPrint: buildPrint, setScore: setScore, replaceScore: replaceScore, renderAll: renderAll,
     openEditor: openEditor, play: play, stop: stop, saveToLibrary: saveToLibrary,
     loadSample: loadSample, toast: toast, downloadPdf: downloadPdf,
+    deleteCurrentScore: deleteCurrentScore, deleteBar: deleteBar, deleteScoreById: deleteScoreById,
+    renderLibrary: renderLibrary, showEmpty: showEmpty,
     upsertLibrary: upsertLibrary, inLibrary: inLibrary,
     renderAuth: renderAuth, runCloudMerge: runCloudMerge, cloud: Cloud
   };
