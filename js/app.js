@@ -730,7 +730,7 @@
     if (Cloud && Cloud.isLoggedIn()) Cloud.deleteScore(id);
     if (!isCurrent) {
       renderLibrary();
-      toast('「' + (title || '곡') + '」을 내 악보함에서 지웠어요');
+      toast('「' + (title || '곡') + '」 내 악보함에서 지웠어요');
       return true;
     }
     if (state.playing) stop();
@@ -741,8 +741,8 @@
     undoStack = [];
     renderLibrary();
     var nextTitle = openLatestLibraryScore();
-    toast('「' + (title || '곡') + '」을 지웠어요' +
-      (nextTitle ? ' · 「' + nextTitle + '」을 열었어요' : ' · 악보함이 비었어요'));
+    toast('「' + (title || '곡') + '」 지웠어요' +
+      (nextTitle ? ' · 「' + nextTitle + '」 열었어요' : ' · 악보함이 비었어요'));
     return true;
   }
 
