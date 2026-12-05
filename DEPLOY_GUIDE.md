@@ -1,7 +1,8 @@
 # 배포 안내 (GitHub Pages · Vercel)
 
 `work_noraechaek_web/`는 **빌드가 필요 없는 순수 정적 사이트**입니다.
-`index.html` 하나를 열면 되고, 서버 코드·환경변수·DB가 없습니다.
+`index.html` 하나를 열면 되고, 서버 코드·환경변수·빌드 과정이 없습니다.
+(카카오 로그인·악보함 동기화만 Supabase 를 선택적으로 씁니다 — 없어도 모든 기능이 돕니다) 4장 참고.
 
 ---
 
@@ -54,18 +55,43 @@ gh repo create noraechaek-studio --public --source=. --push
 | 항목 | 확인 |
 |---|---|
 | 음원 업로드 | 브라우저에서만 처리, 서버로 전송되지 않음 (개인정보·저작권 안전) |
-| 파일 크기 | `js/glyphs.js` 약 13KB, 전체 합계 120KB 내외 (앨범 이미지 없음) |
+| 파일 크기 | `js/glyphs.js` 약 13KB, 전체 합계 130KB 내외 (앨범 이미지 없음) |
 | 저작권 | 기본 탑재 곡 「강릉」은 청풍 님 곡. 타인 곡을 기본 곡으로 넣지 말 것 |
 | HTTPS | Vercel 기본 제공. 마이크·오디오 재생은 HTTPS에서 정상 동작 |
+| 서버 키 | `config.js` 의 값은 공개되어도 되는 publishable 키. service_role(비밀) 키는 절대 넣지 말 것 |
 
-## 4. 나중에 붙일 수 있는 것
+## 4. 카카오 로그인 · 내 악보함 서버 동기화 (지금 붙어 있음)
 
-* **로그인·저장** : Supabase 프로젝트를 만들고 `localStorage` 자리에 테이블 저장(소망길과 같은 방식)
+「강릉 소망길」과 **같은 Supabase 프로젝트**를 함께 씁니다(표는 따로, `noraechaek_scores`).
+
+1. **서버 표 만들기 (한 번만)**
+   Supabase 대시보드 → **SQL Editor** <https://supabase.com/dashboard/project/gtfoyipccvrmbiameeie/sql/new> 에
+   <https://github.com/10080golf-code/noraechaek-studio/blob/main/supabase_noraechaek.sql> 전체를 붙여 넣고 **Run**.
+   (`if not exists` 라 여러 번 실행해도 안전)
+2. **Redirect URL 추가 (한 번만)**
+   Authentication → URL Configuration → **Redirect URLs** 에
+   `https://10080golf-code.github.io/noraechaek-studio/**` 추가.
+   빠지면 카카오 로그인 후 소망길 같은 다른 주소로 돌아갑니다.
+3. **카카오 공급자**는 소망길에서 이미 켜 두었으므로 그대로 씁니다.
+4. 사이트에서 `⋯ → 🟡 카카오로 로그인` → 로그인하면 이 기기의 악보가 서버로 올라가고,
+   다른 기기에서 저장한 악보도 내려받아 양쪽을 같은 상태로 맞춥니다.
+
+| 확인할 것 | 어디서 |
+|---|---|
+| 표가 만들어졌나 | SQL Editor 에서 `select count(*) from public.noraechaek_scores;` |
+| 로그인 사용자·악보 줄 | Authentication → Users, Table Editor → `noraechaek_scores` |
+| 동기화 상태 | 사이트 `⋯` 메뉴·내 악보함 상단의 `동기화됨 · 시각` 문구 |
+
+> 로그인하지 않아도 지금처럼 브라우저(localStorage)에 저장되고 모든 기능이 동작합니다.
+> 서버 키(`config.js`)가 비면 이 기기 저장 모드로 내려갑니다.
+
+## 5. 나중에 붙일 수 있는 것
+
 * **공유 링크** : 악보 JSON을 URL 파라미터나 Supabase row로 저장해 `/s/<id>`로 열기
 * **유료 결제·실물 악보** : 네이버페이/토스 등 별도 계정 필요 — 먼저 상의
 * **커스텀 도메인** : Vercel → Settings → Domains
 
-## 5. 되돌리기
+## 6. 되돌리기
 
 * Vercel → Deployments → 이전 배포 → **Promote to Production** (즉시 롤백)
 * 저장소를 지우기 전에는 `git push` 한 번으로 원복 가능

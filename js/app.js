@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   var SR = window.ScoreRender;
+  var Cloud = window.NoraeCloud;
   var LS_CUR = 'noraechaek.current.v1';
   var LS_LIB = 'noraechaek.library.v1';
   var LS_VIEW = 'noraechaek.view.v1';
@@ -87,6 +88,8 @@
     for (var k = 0; k < lib.length; k++) if (lib[k] && lib[k].id === item.id) { i = k; break; }
     if (i >= 0) lib[i] = item; else lib.push(item);
     writeLib(lib);
+    /* 로그인 상태면 서버 악보함에도 바로 올립니다(마디 수정·새 곡·다시 저장 모두) */
+    if (Cloud && Cloud.isLoggedIn()) Cloud.pushScore(item);
     return true;
   }
 
@@ -220,7 +223,7 @@
       var no = parseInt(bars[i].getAttribute('data-bar'), 10);
       var notes = new Map();
       var ns = bars[i].querySelectorAll('.note');
-      for (var j = 0; j < ns.length; j++) notes.set(parseInt(ns[j].getAttribute('data-e8'), 10), ns[j]);
+      for (var j = 0; j < ns.length; j++) notes.set(parseFloat(ns[j].getAttribute('data-e8')), ns[j]);
       barMap.set(no, { g: bars[i], notes: notes });
     }
   }
@@ -452,7 +455,11 @@
       };
       top.appendChild(down); top.appendChild(up); top.appendChild(sy); top.appendChild(rest);
       row.appendChild(top);
-      var sub = el('div', 'hint', '박 ' + (Math.floor(n.e8 / 2) + 1) + '의 ' + (n.e8 % 2 === 0 ? '앞' : '뒤') + ' · 길이 ' + (n.dur || 1) + '/8');
+      var pos16 = Math.round((n.e8 || 0) * 2);          /* 16분음표 단위 위치 */
+      var beatNo = Math.floor(pos16 / 4) + 1;
+      var subName = ['첫', '둘', '셋', '넷'][pos16 % 4] || '';
+      var len8 = Math.round((n.dur || 1) * 100) / 100;
+      var sub = el('div', 'hint', '박 ' + beatNo + '의 ' + subName + ' · 길이 ' + len8 + '/8');
       row.appendChild(sub);
       host.appendChild(row);
     });
@@ -729,8 +736,9 @@
       open.onclick = function () { replaceScore(JSON.parse(JSON.stringify(item.score)), true); closeModal('modalLib'); toast('「' + (item.title || '곡') + '」 불러왔어요'); };
       var del = el('button', 'del', '삭제');
       del.onclick = function () {
-        if (!confirm('이 악보를 지울까요?')) return;
+        if (!confirm('이 악보를 지울까요? 이 기기에서 지워지고, 로그인했다면 서버에서도 지워집니다.')) return;
         writeLib(readLib().filter(function (x) { return x.id !== item.id; }));
+        if (Cloud && Cloud.isLoggedIn()) Cloud.deleteScore(item.id);
         renderLibrary();
       };
       row.appendChild(open); row.appendChild(del);
@@ -769,6 +777,129 @@
       } catch (e) { toast('악보 JSON이 아니에요'); }
     };
     fr.readAsText(file);
+  }
+
+  /* ── 로그인 · 클라우드 동기화 ────────────────────── */
+  function cloudStatusText(st) {
+    if (!st) return '';
+    var at = st.at ? new Date(st.at) : new Date();
+    var hhmm = at.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+    if (st.state === 'syncing') return '동기화 중…';
+    if (st.state === 'error') return '동기화하지 못했어요 · ' + st.message;
+    if (st.state === 'synced') return '동기화됨 · ' + hhmm;
+    return st.message || '';
+  }
+
+  function renderAuth() {
+    var hosts = [['authBoxMenu', false], ['authBoxLib', true]];
+    hosts.forEach(function (pair) {
+      var host = $(pair[0]);
+      if (!host) return;
+      var wide = pair[1];
+      var enabled = !!(Cloud && Cloud.enabled);
+      var logged = !!(Cloud && Cloud.isLoggedIn());
+      var st = Cloud ? Cloud.status() : null;
+      host.textContent = '';
+      host.setAttribute('data-state', logged ? ((st && st.state) || 'synced') : (enabled ? 'loggedout' : 'local'));
+
+      var line = el('div', 'auth-line');
+      var head = el('b');
+      var sub = el('span');
+
+      if (!enabled) {
+        head.textContent = '☖️ 이 기기에만 저장';
+        sub.textContent = '브라우저(localStorage)에 저장하고 있어요';
+      } else if (logged) {
+        head.textContent = '☁️ ' + Cloud.userName() + ' 님';
+        sub.textContent = cloudStatusText(st) + ' · ' + Cloud.providerLabel();
+      } else {
+        head.textContent = '☁️ 카카오 로그인';
+        sub.textContent = '폰과 PC에서 같은 악보함을 봐요';
+      }
+      line.appendChild(head);
+      line.appendChild(sub);
+      host.appendChild(line);
+
+      if (enabled && !logged) {
+        var act = el('div', 'auth-act');
+        var login = el('button', 'btn kakao', '🟡 카카오로 로그인');
+        login.setAttribute('data-auth', 'login');
+        login.onclick = function () {
+          $('menu').classList.remove('open');
+          renderAuth();
+          toast('카카오로 로그인하는 중이에요');
+          Cloud.signInKakao().catch(function (e) {
+            toast((e && e.message) || '로그인을 시작하지 못했어요');
+          });
+        };
+        act.appendChild(login);
+        host.appendChild(act);
+        if (wide) host.appendChild(el('div', 'auth-hint', '로그인하면 이 기기의 악보가 서버로 올라가고, 다른 기기(폰·PC)에서 저장한 악보도 함께 보입니다. 로그인하지 않아도 지금처럼 이 기기에 저장됩니다.'));
+      } else if (logged) {
+        var act2 = el('div', 'auth-act');
+        var merge = el('button', 'btn', '🔄 지금 맞추기');
+        merge.setAttribute('data-auth', 'merge');
+        merge.onclick = function () { runCloudMerge(true); };
+        var out = el('button', 'btn', '로그아웃');
+        out.setAttribute('data-auth', 'logout');
+        out.onclick = function () {
+          out.disabled = true;
+          Cloud.signOut().then(function () {
+            renderAuth();
+            toast('로그아웃했어요 · 악보는 이 기기에 그대로 남아 있어요');
+          });
+        };
+        act2.appendChild(merge);
+        act2.appendChild(out);
+        host.appendChild(act2);
+        if (wide) host.appendChild(el('div', 'auth-hint', '이 악보함은 서버에도 저장됩니다. 폰이나 PC에서 같은 카카오 계정으로 로그인하면 같은 악보를 볼 수 있어요. (로그아웃해도 이 기기에 저장된 악보는 그대로) 로그인할 때 양쪽에만 있는 곡은 서로 보내고, 같은 곡은 더 최근에 고친 쪽을 남깁니다.'));
+      } else if (wide) {
+        host.appendChild(el('div', 'auth-hint', 'config.js 에 Supabase 키를 넣으면 카카오 로그인으로 폰·PC 악보함을 함께 쓸 수 있어요. 지금도 이 기기에서는 모든 기능이 그대로 동작합니다.'));
+      }
+    });
+  }
+
+  var cloudBusy = false;
+  function runCloudMerge(announce) {
+    if (!Cloud || !Cloud.isLoggedIn() || cloudBusy) return Promise.resolve(null);
+    cloudBusy = true;
+    return Cloud.mergeLibrary(readLib()).then(function (r) {
+      cloudBusy = false;
+      if (!Cloud.isLoggedIn()) return r;
+      if (r.error) { toast(r.error); renderAuth(); return r; }
+
+      writeLib(r.library);
+      renderLibrary();
+
+      /* 지금 보고 있는 곡이 서버 쪽에서 더 최신이었다면 그 내용으로 바꿉니다 */
+      var curId = state.score && state.score.id;
+      if (curId && r.updatedIds.indexOf(curId) >= 0) {
+        var it = null;
+        r.library.forEach(function (x) { if (x.id === curId) it = x; });
+        if (it && it.score && it.score.bars) {
+          state.score = it.score;
+          state.selected = null;
+          undoStack = [];
+          decorateWords(state.score);
+          try { localStorage.setItem(LS_CUR, JSON.stringify(state.score)); } catch (e) { }
+          renderAll();
+          toast('서버에 더 최신 악보가 있어 그 내용으로 맞췄어요');
+        }
+      }
+      if (announce) {
+        var msg = (r.uploaded || r.downloaded)
+          ? '악보함을 서버와 맞췄어요' + (r.uploaded ? ' · 올린 곡 ' + r.uploaded : '') + (r.downloaded ? ' · 내려받은 곡 ' + r.downloaded : '')
+          : '악보함이 이미 서버와 같아요';
+        toast(msg);
+      }
+      renderAuth();
+      return r;
+    }, function (e) {
+      cloudBusy = false;
+      toast((e && e.message) || '동기화하지 못했어요');
+      renderAuth();
+      return null;
+    });
   }
 
   /* ── UI 연결 ────────────────────────────────────────── */
@@ -962,13 +1093,30 @@ ApplyView();
     }
     renderLibrary();
     setProgress(0);
+    initCloud();
+  }
+
+  /* 로그인 상태 · 서버 악보함 연결 */
+  function initCloud() {
+    renderAuth();
+    if (!Cloud) return;
+    Cloud.onStatus(function () { renderAuth(); });
+    Cloud.onAuth(function (u) {
+      renderAuth();
+      if (u) runCloudMerge(false);            /* 로그인·로그아웃 직후 양방향 맞추기 */
+    });
+    Cloud.ready.then(function (u) {
+      renderAuth();
+      if (u) runCloudMerge(false);            /* 세션이 남아 있으면 새로고침할 때마다 맞춤 */
+    });
   }
 
   window.NoraeApp = {
     state: state, buildPrint: buildPrint, setScore: setScore, replaceScore: replaceScore, renderAll: renderAll,
     openEditor: openEditor, play: play, stop: stop, saveToLibrary: saveToLibrary,
     loadSample: loadSample, toast: toast, downloadPdf: downloadPdf,
-    upsertLibrary: upsertLibrary, inLibrary: inLibrary
+    upsertLibrary: upsertLibrary, inLibrary: inLibrary,
+    renderAuth: renderAuth, runCloudMerge: runCloudMerge, cloud: Cloud
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

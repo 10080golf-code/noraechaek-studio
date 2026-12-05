@@ -19,6 +19,8 @@
     <div class="more">
       <button class="btn icon" id="btnMenu" aria-label="더보기" aria-expanded="false">⋯</button>
       <div class="menu" id="menu">
+        <div class="authbox" id="authBoxMenu" aria-live="polite"></div>
+        <div class="sep"></div>
         <button id="miNew">＋ 새 곡 만들기<small>음원·가사로 악보 자동 채보</small></button>
         <button id="miLib">🗂 내 악보함<small>저장한 곡 불러오기</small></button>
         <button id="miPrint">⬇ PDF 파일로 저장<small>실제 .pdf 파일이 바로 내려받아져요</small></button>
@@ -181,6 +183,7 @@
       <button class="btn icon" data-close="modalLib">✕</button>
     </div>
     <div class="modal-body">
+      <div class="authbox wide" id="authBoxLib" aria-live="polite"></div>
       <div class="sp-actions" style="padding:0 0 12px">
         <button class="btn" id="libSave">현재 곡 저장</button>
         <button class="btn" id="libExport">JSON 내보내기</button>
@@ -194,6 +197,10 @@
 
 <div id="printRoot"></div>
 
+<script src="config.js"></script>
+<!-- 카카오 로그인 · 클라우드 동기화 (Supabase). 이 스크립트가 없거나 막히면 이 기기 저장만으로 동작합니다 -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="js/cloud.js"></script>
 <script src="js/glyphs.js"></script>
 <script src="js/render.js"></script>
 <script src="js/audio.js"></script>

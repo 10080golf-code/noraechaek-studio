@@ -2,6 +2,9 @@
 shots/
 test/
 test_web.py
+test_live.py
+test_schema.py
+pgtest/
 __pycache__/
 .pytest_cache/
 *.pyc

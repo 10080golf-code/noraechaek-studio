@@ -5,6 +5,7 @@
 
   var SR = 11025;
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function r2(v) { return Math.round(v * 100) / 100; }   /* 8분음표 단위 소수(0.5 = 16분음표) */
 
   function getCtx() {
     if (!global.__trCtx) {
@@ -433,13 +434,16 @@
       if (t0 > barDur) t0 = t0 % barDur;
       var nBars = Math.max(4, Math.min(200, Math.floor((A.dur - t0 - 0.25) / barDur)));
 
-      /* 슬롯(8분음표)별 음높이 */
-      var slots = nBars * 8;
+      /* 슬롯(16분음표)별 음높이 — 8분·16분음표로 촘촘하게
+         (한 마디 = 4박자 = 16분음표 16칸) */
+      var e16 = e8 / 2;
+      var slots = nBars * 16;
       var sp = new Float32Array(slots), cf = new Float32Array(slots);
       for (var s = 0; s < slots; s++) {
-        var ts = t0 + s * e8;
-        var f0 = Math.floor((ts + e8 * 0.10) * A.sr / A.hop);
-        var f1 = Math.floor((ts + e8 * 0.88) * A.sr / A.hop);
+        var ts = t0 + s * e16;
+        var f0 = Math.floor((ts + e16 * 0.10) * A.sr / A.hop);
+        var f1 = Math.floor((ts + e16 * 0.92) * A.sr / A.hop);
+        if (f1 <= f0) f1 = f0 + 1;
         var vals = [], good = 0, cnt = 0;
         for (var fi = Math.max(0, f0); fi < Math.min(A.nf, f1); fi++) {
           cnt++;
@@ -458,26 +462,46 @@
         if (sp[so - 1] && sp[so + 1] && Math.abs(sp[so - 1] - lo) < 3 && Math.abs(sp[so + 1] - lo) < 3) sp[so] = lo;
         else if (sp[so - 1] && sp[so + 1] && Math.abs(sp[so - 1] - hi) < 3 && Math.abs(sp[so + 1] - hi) < 3) sp[so] = hi;
       }
-      /* 한 음 튀는 값 정리 + 짧은 구멍 메우기 */
-      for (var pass = 0; pass < 3; pass++) {
+      /* 짧은 구멍(1~2칸) 메우고 한 칸씩 튀는 값 정리 — 16분음표라 잡음이 많습니다 */
+      for (var pass = 0; pass < 4; pass++) {
         for (var s2 = 1; s2 < slots - 1; s2++) {
           if (!sp[s2] && sp[s2 - 1] && sp[s2 + 1] && Math.abs(sp[s2 - 1] - sp[s2 + 1]) < 1.5) sp[s2] = sp[s2 - 1];
+        }
+        for (var s5 = 1; s5 < slots - 2; s5++) {
+          if (!sp[s5] && !sp[s5 + 1] && sp[s5 - 1] && sp[s5 + 2] && Math.abs(sp[s5 - 1] - sp[s5 + 2]) < 1.5) {
+            sp[s5] = sp[s5 - 1]; sp[s5 + 1] = sp[s5 - 1];
+          }
         }
         for (var s3 = 1; s3 < slots - 1; s3++) {
           if (sp[s3] && sp[s3 - 1] && sp[s3 + 1] && Math.abs(sp[s3 - 1] - sp[s3 + 1]) < 1.5 && Math.abs(sp[s3] - sp[s3 - 1]) >= 3 && cf[s3] < 0.55) sp[s3] = sp[s3 - 1];
         }
       }
-      /* 음표 묶기 */
+
+      /* 음표 묶기 — 8분음표(1)·16분음표(0.5) 단위, 한 음표는 1박(2)을 넘지 않게 쪼갭니다 */
+      var MAX_DUR = 2;                       /* 8분음표 2개 = 1박 */
       var midiAll = [], barsData = [];
       for (var b = 0; b < nBars; b++) {
-        var notes = [], cur = null, s0 = b * 8;
-        for (var s4 = 0; s4 < 8; s4++) {
+        var raw = [], cur = null, s0 = b * 16;
+        for (var s4 = 0; s4 < 16; s4++) {
           var v = sp[s0 + s4] ? Math.round(sp[s0 + s4]) : 0;
-          if (!v) { if (cur) { notes.push(cur); cur = null; } continue; }
-          if (cur && Math.round(cur.midi) === v && (s4 % 2 === 0 || cf[s0 + s4] > 0.3)) { cur.dur++; }
-          else { if (cur) notes.push(cur); cur = { e8: s4, dur: 1, midi: v, syl: null, extra: [] }; }
+          if (!v) { if (cur) { raw.push(cur); cur = null; } continue; }
+          if (cur && Math.round(cur.midi) === v) { cur.dur = r2(cur.dur + 0.5); }
+          else { if (cur) raw.push(cur); cur = { e8: r2(s4 * 0.5), dur: 0.5, midi: v, syl: null, extra: [] }; }
         }
-        if (cur) notes.push(cur);
+        if (cur) raw.push(cur);
+
+        /* 긴 음·박 경계를 넘는 음은 박 단위로 나눕니다(같은 음은 붙임줄로 이어집니다) */
+        var notes = [];
+        raw.forEach(function (n) {
+          var pos = n.e8, rem = n.dur;
+          while (rem > 1e-6) {
+            var beatEnd = (Math.floor(pos / 2) + 1) * 2;
+            var take = r2(Math.min(rem, MAX_DUR, beatEnd - pos));
+            if (take <= 0) break;
+            notes.push({ e8: r2(pos), dur: take, midi: n.midi, syl: null, extra: [] });
+            pos = r2(pos + take); rem = r2(rem - take);
+          }
+        });
         notes.forEach(function (n) { midiAll.push(n.midi); });
         barsData.push({ bar: b + 1, chord: '', notes: notes });
       }
@@ -520,35 +544,78 @@
         if (barsData[bb].chord !== barsData[bb - 1].chord && barsData[bb].chord === barsData[bb + 1].chord) barsData[bb - 1].chord = barsData[bb].chord;
       }
 
-      /* 가사 배치 */
+      /* 가사 배치 — 줄마다 마디 첫 음에서 시작하고, 그 줄이 쓰는 마디 안에
+         시간 길이에 맞춰 글자를 고르게 나눠 답습니다(글자를 버리지 않음) */
       prog(0.9, '가사 음절 배치');
-      var lines = syllabify(meta.lyrics), syls = [];
-      lines.forEach(function (l) { l.chars.forEach(function (ch) { syls.push(ch); }); });
-      var notesFlat = [];
-      barsData.forEach(function (bd) {
-        bd.notes.forEach(function (n) {
-          /* 가사는 길게 부른 음·박 앞 음 위주로 (지나가는 8분음표는 건너뜀) */
-          if ((n.dur || 1) >= 2 || n.e8 % 4 === 0) notesFlat.push(n);
-        });
-      });
-      if (!notesFlat.length) barsData.forEach(function (bd) { bd.notes.forEach(function (n) { notesFlat.push(n); }); });
-      if (notesFlat.length && syls.length) {
-        var nN = notesFlat.length, nS = syls.length;
-        if (nS <= nN) {
-          for (var i2 = 0; i2 < nS; i2++) {
-            var idx = nS === 1 ? 0 : Math.round(i2 * (nN - 1) / (nS - 1));
-            var tgt = notesFlat[idx];
-            if (tgt.syl) { tgt.extra = tgt.extra || []; tgt.extra.push(syls[i2]); }
-            else tgt.syl = syls[i2];
+      var lines = syllabify(meta.lyrics);
+      var barNotes = barsData.map(function (bd) { return bd.notes; });
+      var barCursor = 0;
+      var lastAny = null;
+      for (var li = 0; li < lines.length; li++) {
+        var chars = lines[li].chars.slice();
+        if (!chars.length) continue;
+        while (barCursor < barNotes.length && !barNotes[barCursor].length) barCursor++;
+        if (barCursor >= barNotes.length) {
+          /* 곡이 끝나 음표가 모자라면 — 마지막 가사 뒤의 빈 음표부터 차례로, 그래도 남으면 끝 음표에 붙입니다 */
+          var flat = [];
+          for (var fb = 0; fb < barNotes.length; fb++) flat = flat.concat(barNotes[fb]);
+          var startAt = 0;
+          for (var fp = flat.length - 1; fp >= 0; fp--) { if (flat[fp].syl) { startAt = fp + 1; break; } }
+          for (var q = 0; q < chars.length; q++) {
+            var tgt = flat[startAt + q];
+            if (tgt && !tgt.syl) tgt.syl = chars[q];
+            else if (lastAny) lastAny.extra = (lastAny.extra || []).concat(chars[q]);
+          }
+          continue;
+        }
+        /* 이 줄이 들어갈 마디 수 — 앞에서부터 음표를 세어 글자 수를 담을 수 있는 만큼 */
+        var take = 0, cum = 0;
+        while (barCursor + take < barNotes.length && cum < chars.length) {
+          cum += barNotes[barCursor + take].length;
+          take++;
+        }
+        var pool = [];
+        for (var bi = 0; bi < take; bi++) pool = pool.concat(barNotes[barCursor + bi]);
+        if (!pool.length) continue;
+        lastAny = pool[pool.length - 1];
+
+        /* 곡이 짧아 음표가 모자랄 때는 다음 줄 몫을 남겨 두고 이 줄에 나눠 답니다 */
+        var notesLeft = 0, charsLeft = 0, lj;
+        for (var nb2 = barCursor; nb2 < barNotes.length; nb2++) notesLeft += barNotes[nb2].length;
+        for (lj = li; lj < lines.length; lj++) charsLeft += lines[lj].chars.length;
+        if (charsLeft > notesLeft) {
+          var budget = Math.max(1, Math.floor(notesLeft * chars.length / charsLeft));
+          if (budget < pool.length) pool = pool.slice(0, budget);
+        }
+
+        /* 마디 첫 음에 첫 글자를 붙이고, 나머지는 그 줄이 쓰는 마디 전체에
+           소리 길이에 맞춰 고르게 나눕니다(긴 음표에 글자가 더 많이 붙음) */
+        if (chars.length >= pool.length) {
+          for (var pi = 0; pi < pool.length; pi++) {
+            var st = Math.floor(pi * chars.length / pool.length);
+            var en = Math.floor((pi + 1) * chars.length / pool.length);
+            var grp = chars.slice(st, Math.max(st + 1, en));
+            pool[pi].syl = grp[0] || null;
+            pool[pi].extra = grp.slice(1);
           }
         } else {
-          for (var i3 = 0; i3 < nN; i3++) {
-            var st = Math.floor(i3 * nS / nN), en = Math.floor((i3 + 1) * nS / nN);
-            var grp = syls.slice(st, Math.max(st + 1, en));
-            notesFlat[i3].syl = grp[0] || null;
-            notesFlat[i3].extra = grp.slice(1);
+          pool[0].syl = chars[0];
+          var rest = chars.slice(1);
+          var totalD = 0, startD = pool[0].dur || 0.5;
+          for (var pj = 0; pj < pool.length; pj++) totalD += (pool[pj].dur || 0.5);
+          var span = Math.max(0.5, totalD - startD);
+          for (var ci = 0; ci < rest.length; ci++) {
+            var target = startD + (ci + 0.5) * span / rest.length;
+            var acc = startD, pick = pool[pool.length - 1];
+            for (var pk = 1; pk < pool.length; pk++) {
+              acc += (pool[pk].dur || 0.5);
+              if (acc >= target) { pick = pool[pk]; break; }
+            }
+            if (!pick.syl) pick.syl = rest[ci];
+            else pick.extra = (pick.extra || []).concat(rest[ci]);
           }
         }
+        barCursor += take;
       }
 
       var sections = buildSections(barsData, chromaBar, nBars);
@@ -615,20 +682,25 @@
 
   /* ── 음원 없이 가사만으로 빈 악보 ─────────────────────── */
   function blankScore(meta) {
-    var lines = syllabify(meta.lyrics), syls = [];
-    lines.forEach(function (l) { l.chars.forEach(function (c) { syls.push(c); }); });
-    var perBar = 4, bars = [];
-    var nBars = Math.max(8, Math.ceil(syls.length / perBar) + 2);
-    var si = 0;
-    for (var b = 0; b < nBars; b++) {
-      var notes = [];
-      if (si < syls.length) {
-        for (var k = 0; k < perBar && si < syls.length; k++, si++) {
-          notes.push({ e8: k * 2, dur: 2, midi: 60, syl: syls[si], extra: [] });
-        }
+    var lines = syllabify(meta.lyrics);
+    var bars = [];
+    /* 가사 한 줄 = 한 마디부터 시작. 4글자 이하면 4분음표, 그보다 많으면 8분음표 8칸 */
+    lines.forEach(function (ln) {
+      var chars = ln.chars;
+      var per = chars.length <= 4 ? 4 : 8;
+      for (var i = 0; i < chars.length; i += per) {
+        var chunk = chars.slice(i, i + per);
+        var step = per === 4 ? 2 : 1;                  /* 8분음표 단위 길이 */
+        var notes = chunk.map(function (ch, k) {
+          return { e8: r2(k * step), dur: step, midi: 60, syl: ch, extra: [] };
+        });
+        bars.push({ bar: bars.length + 1, chord: ['C', 'Am', 'F', 'G'][bars.length % 4], notes: notes });
       }
-      bars.push({ bar: b + 1, chord: ['C', 'Am', 'F', 'G'][b % 4], notes: notes });
-    }
+    });
+    /* 마지막에 빈 마디 하나 — 마디를 눌러 음을 넣어 볼 수 있게 */
+    bars.push({ bar: bars.length + 1, chord: 'C', notes: [] });
+    var nBars = Math.max(4, bars.length);
+    for (var bb = bars.length; bb < nBars; bb++) bars.push({ bar: bb + 1, chord: 'C', notes: [] });
     return {
       id: 'blank_' + Date.now().toString(36),
       title: meta.title || '제목 없는 곡',

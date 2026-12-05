@@ -123,6 +123,8 @@
     var solfege = opt.solfege;
     var trans = opt.transpose || 0;
     var spb = slotsPerBar(score);
+    var CELL = 0.5;                       /* 한 칸 = 16분음표(8분음표의 절반) */
+    var spb16 = Math.round(spb / CELL);   /* 마디당 16분음표 칸 수 (4/4 = 16) */
     var ts = String(score.timeSig || '4/4').split('/');
     var barCount = bars.length;
     var i, b, ev;
@@ -139,7 +141,12 @@
     for (i = 0; i < bars.length; i++) {
       b = bars[i];
       var occ = {};
-      (b.notes || []).forEach(function (n) { occ[n.e8] = n; });
+      var lyricN = 0;
+      (b.notes || []).forEach(function (n) {
+        var c16 = Math.max(0, Math.min(spb16 - 1, Math.round((n.e8 || 0) / CELL)));
+        occ[c16] = n;
+        if (lyricText(n)) lyricN++;
+      });
       var lyricMax = 1, chordW = 0;
       (b.notes || []).forEach(function (n) {
         var s = lyricText(n);
@@ -149,6 +156,9 @@
       var needSlot = (Math.min(lyricMax, 3) * 1.42 * S + 0.5 * S) / 1.0;
       var slot = Math.max(minSlot, Math.min(needSlot, 5.2 * S));
       var w = slot * spb + 1.0 * S;
+      /* 16분음표에 가사가 붙어도 글자가 겹치지 않도록 그만큼 마디를 넓힙니다 */
+      var lyricW = lyricN * 1.5 * S + 1.2 * S;
+      if (lyricW > w) w = lyricW;
       barGeom.push({ bar: b, occ: occ, slot: slot, w: w, natural: w });
       natural += w;
     }
@@ -236,28 +246,28 @@
 
       var innerX = x + 0.5 * S;
       var innerW = barW - 1.0 * S;
-      var slotW = innerW / spb;
+      var cellW = innerW / spb16;
       var accState = {};
 
-      /* 음표 그리기 */
+      /* 음표 자리 — 16분음표 칸(cell) 격자로 잡습니다 */
       var occ = bg.occ;
       var slots = [];
-      var slot = 0;
+      var c16 = 0;
       var placed = [];
       var emptyBar = !Object.keys(occ).length;
 
-      while (slot < spb) {
-        ev = occ[slot];
+      while (c16 < spb16) {
+        ev = occ[c16];
         if (!ev) {
           var run = 1;
-          while (slot + run < spb && !occ[slot + run]) run++;
-          slots.push({ rest: true, e8: slot, dur: run });
-          slot += run;
+          while (c16 + run < spb16 && !occ[c16 + run]) run++;
+          slots.push({ rest: true, c16: c16, dur: run });
+          c16 += run;
           continue;
         }
-        var dur = Math.max(1, Math.min(ev.dur || 1, spb - slot));
-        slots.push({ rest: false, ev: ev, e8: slot, dur: dur });
-        slot += dur;
+        var dur = Math.max(1, Math.min(Math.round((ev.dur || 1) / CELL), spb16 - c16));
+        slots.push({ rest: false, ev: ev, c16: c16, dur: dur });
+        c16 += dur;
       }
 
       if (emptyBar) {
@@ -270,13 +280,13 @@
       var prevMidi = null;
       slots.forEach(function (it) {
         if (it.rest) {
-          if (!emptyBar) placeRests(barG, it, innerX, slotW, S, spb);
+          if (!emptyBar) placeRests(barG, it, innerX, cellW, S, spb16);
           prevMidi = null;
           return;
         }
         var e = it.ev, d = it.dur;
-        var cx = innerX + it.e8 * slotW + Math.min(d, spb - it.e8) * slotW / 2;
-        if (it.e8 + d >= spb) cx -= 0.45 * S;   /* 마디 끝 음표가 마디선에 붙지 않게 */
+        var cx = innerX + it.c16 * cellW + d * cellW / 2;
+        if (it.c16 + d >= spb16) cx -= 0.45 * S;   /* 마디 끝 음표가 마디선에 붙지 않게 */
         var disp = e.midi + 12 * (score.displayOctave || 0) + trans;
         var sp = spell(disp, key);
         var y = yOfDia(sp.dia);
@@ -292,12 +302,11 @@
         accState[accKey] = want;
         if (want === 0 && last === 0 && implied === 0) showAcc = false;
 
-        var ng = E('g', { 'class': 'note', 'data-bar': bar.bar, 'data-e8': it.e8 }, barG);
+        var ng = E('g', { 'class': 'note', 'data-bar': bar.bar, 'data-e8': e.e8 }, barG);
 
-        var pieces = chunkDur(d, spb);
         var headW = 1.18 * S;
         var headL = cx - headW / 2;
-        var headName = d >= spb ? 'noteWhole' : (d >= 4 ? 'noteHalf' : 'noteBlack');
+        var headName = d >= spb16 ? 'noteWhole' : (d >= 8 ? 'noteHalf' : 'noteBlack');
 
         drawLedgers(ng, cx, y, S);
         if (showAcc) {
@@ -305,11 +314,11 @@
           glyph(ng, accName, cx - 1.35 * S - (want === 0 ? 0.1 * S : 0), y, S, 'acc');
         }
         glyph(ng, headName, headL, y, S, 'nh');
-        if (d === 3 || d === 6 || d === 7) {
+        if (d === 3 || d === 6 || d === 12 || d === 14) {
           glyph(ng, 'dot', headL + headW + 0.28 * S, y - ((sp.dia % 2) ? 0 : S / 2), S, 'dot');
         }
 
-        placed.push({ e: e, x: cx, y: y, d: d, headL: headL, ng: ng, stemUp: sp.dia < 34, dia: sp.dia, pieces: pieces.length });
+        placed.push({ e: e, c16: it.c16, x: cx, y: y, d: d, headL: headL, ng: ng, stemUp: sp.dia < 34, dia: sp.dia });
 
         /* 계이름 */
         if (solfege) {
@@ -387,21 +396,6 @@
     return null;
   }
 
-  function chunkDur(d, spb) {
-    if (d <= 0) return [];
-    var out = [], rem = d, off = 0;
-    while (rem > 0) {
-      var placed = false;
-      var cands = [8, 6, 4, 3, 2, 1];
-      for (var i = 0; i < cands.length; i++) {
-        var c = cands[i];
-        if (c <= rem && !(c >= 2 && (off % 2) !== 0)) { out.push({ off: off, d: c }); off += c; rem -= c; placed = true; break; }
-      }
-      if (!placed) { out.push({ off: off, d: rem }); rem = 0; }
-    }
-    return out;
-  }
-
   function drawLedgers(parent, cx, y, S) {
     var w = 0.85 * S;
     var top = 0, bot = 4 * S;
@@ -412,57 +406,97 @@
     }
   }
 
-  function placeRests(parent, it, innerX, slotW, S, spb) {
+  /* 쉼표 — 16분음표 칸 단위로 가장 큰 쉼표부터 채웁니다 */
+  function placeRests(parent, it, innerX, cellW, S, spb16) {
     var rem = it.dur, off = 0;
     while (rem > 0) {
-      var d = rem >= 4 ? 4 : (rem >= 2 ? 2 : 1);
-      if (d === 4 && (it.e8 + off) % 4 !== 0) d = 2;
+      var pos = it.c16 + off;
+      var d;
+      if (rem >= spb16 && pos % spb16 === 0) d = spb16;
+      else if (rem >= 8 && pos % 8 === 0) d = 8;
+      else if (rem >= 4 && pos % 4 === 0) d = 4;
+      else if (rem >= 2 && pos % 2 === 0) d = 2;
+      else d = 1;
       if (d > rem) d = rem;
-      var cx = innerX + (it.e8 + off) * slotW + d * slotW / 2;
-      var name = d >= 4 ? 'restHalf' : (d >= 2 ? 'restQuarter' : 'rest8');
-      var y = d >= 4 ? 2 * S : (d >= 2 ? 2 * S : 2 * S);
-      glyph(parent, name, cx - 0.55 * S, y, S, 'rest');
+      var cx = innerX + pos * cellW + d * cellW / 2;
+      var name = d >= spb16 ? 'restWhole' : (d >= 8 ? 'restHalf' : (d >= 4 ? 'restQuarter' : (d >= 2 ? 'rest8' : 'rest16')));
+      glyph(parent, name, cx - 0.55 * S, 2 * S, S, 'rest');
       off += d; rem -= d;
     }
   }
 
+  /* 기둥·깃·빔 — 8분·16분음표를 한 박(16분음표 4칸) 안에서 묶습니다 */
   function drawStems(parent, placed, S) {
-    /* 빔 묶음: 같은 박(2개 슬롯) 안의 연속 8분음표 */
     var groups = [];
     var k = 0;
     while (k < placed.length) {
-      var a = placed[k], b = placed[k + 1];
-      if (a && b && a.d === 1 && b.d === 1 && a.e.e8 % 2 === 0 && b.e.e8 === a.e.e8 + 1) {
-        groups.push([a, b]); k += 2;
-      } else { groups.push([a]); k += 1; }
+      var a = placed[k];
+      if (!a) { k++; continue; }
+      if (a.d >= 4) { groups.push([a]); k++; continue; }          /* 4분음표 이상은 기둥만 */
+      var beat = Math.floor(a.c16 / 4);
+      var grp = [a];
+      var endC = a.c16 + a.d;
+      var j = k + 1;
+      while (j < placed.length) {
+        var nb = placed[j];
+        if (!nb || nb.d >= 4) break;
+        if (Math.floor(nb.c16 / 4) !== beat) break;               /* 박을 넘으면 새 묶음 */
+        if (nb.c16 !== endC) break;                               /* 사이가 비면 새 묶음 */
+        grp.push(nb); endC = nb.c16 + nb.d; j++;
+      }
+      groups.push(grp); k = j;
     }
+
     groups.forEach(function (grp) {
       var n0 = grp[0];
-      var up = grp.length === 2 ? (n0.dia + grp[1].dia) / 2 < 34 : n0.dia < 34;
-      if (n0.d >= 8) return;                    /* 온음표 */
-      var s1 = { x: up ? n0.headL + 1.18 * S : n0.headL + 0.05 * S, y: n0.y };
+      if (!n0 || n0.d >= 8) return;                               /* 2분음표·온음표는 기둥 없음 */
+      var up = grp.length > 1
+        ? (grp.reduce(function (s, n) { return s + n.dia; }, 0) / grp.length) < 34
+        : n0.dia < 34;
+      var stemX = function (n) { return up ? n.headL + 1.18 * S : n.headL + 0.05 * S; };
 
       if (grp.length === 1) {
+        var sx = stemX(n0);
         var tip = up ? n0.y - 3.4 * S : n0.y + 3.4 * S;
-        E('line', { x1: fm(s1.x), y1: fm(n0.y), x2: fm(s1.x), y2: fm(tip), 'class': 'stem' }, parent);
-        if (n0.d === 1) glyph(parent, up ? 'flag8Up' : 'flag8Down', s1.x - 0.04 * S, tip, S, 'flag');
+        E('line', { x1: fm(sx), y1: fm(n0.y), x2: fm(sx), y2: fm(tip), 'class': 'stem' }, parent);
+        if (n0.d <= 2) {
+          var fl = n0.d === 1 ? (up ? 'flag16Up' : 'flag16Down') : (up ? 'flag8Up' : 'flag8Down');
+          glyph(parent, fl, sx - 0.04 * S, tip, S, 'flag');
+        }
         return;
       }
 
-      var n1 = grp[1];
-      var s2 = { x: up ? n1.headL + 1.18 * S : n1.headL + 0.05 * S, y: n1.y };
-      var t1 = up ? n0.y - 3.4 * S : n0.y + 3.4 * S;
-      var dy = n1.y - n0.y;
-      var maxDy = Math.min(1.1 * S, Math.abs(s2.x - s1.x) * 0.55);
+      /* 빔 — 첫 음과 끝 음의 기둥 끝을 잇는 직선에 모든 기둥이 닿게 */
+      var first = grp[0], last = grp[grp.length - 1];
+      var xF = stemX(first), xL = stemX(last);
+      var t1 = up ? first.y - 3.4 * S : first.y + 3.4 * S;
+      var dy = last.y - first.y;
+      var maxDy = Math.min(1.6 * S, Math.abs(xL - xF) * 0.45);
       dy = Math.max(-maxDy, Math.min(maxDy, dy));
       var t2 = t1 + dy;
-      E('line', { x1: fm(s1.x), y1: fm(n0.y), x2: fm(s1.x), y2: fm(t1), 'class': 'stem' }, parent);
-      E('line', { x1: fm(s2.x), y1: fm(n1.y), x2: fm(s2.x), y2: fm(t2), 'class': 'stem' }, parent);
       var th = 0.46 * S;
+      grp.forEach(function (n, i) {
+        n._tip = t1 + (t2 - t1) * (grp.length > 1 ? i / (grp.length - 1) : 0);
+        E('line', { x1: fm(stemX(n)), y1: fm(n.y), x2: fm(stemX(n)), y2: fm(n._tip), 'class': 'stem' }, parent);
+      });
       var pts = up
-        ? [s1.x, t1, s2.x, t2, s2.x, t2 + th, s1.x, t1 + th]
-        : [s1.x, t1, s2.x, t2, s2.x, t2 - th, s1.x, t1 - th];
+        ? [xF, t1, xL, t2, xL, t2 + th, xF, t1 + th]
+        : [xF, t1, xL, t2, xL, t2 - th, xF, t1 - th];
       E('polygon', { points: pts.map(fm).join(' '), 'class': 'beam' }, parent);
+
+      /* 16분음표가 이어지는 구간에는 두 번째 빔을 한 줄 더 */
+      var off2 = up ? 0.52 * S : -0.52 * S;
+      for (var q = 0; q < grp.length - 1; q++) {
+        var na = grp[q], nb2 = grp[q + 1];
+        if (na.d !== 1 || nb2.d !== 1) continue;
+        var xa = stemX(na), xb = stemX(nb2);
+        var ta = na._tip + off2, tb = nb2._tip + off2;
+        var th2 = th * 0.82;
+        var pts2 = up
+          ? [xa, ta, xb, tb, xb, tb + th2, xa, ta + th2]
+          : [xa, ta, xb, tb, xb, tb - th2, xa, ta - th2];
+        E('polygon', { points: pts2.map(fm).join(' '), 'class': 'beam' }, parent);
+      }
     });
   }
 
