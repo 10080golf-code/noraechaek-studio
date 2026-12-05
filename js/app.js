@@ -170,6 +170,7 @@
   }
 
   function renderHeader() {
+    if (!state.score) return;
     var sc = state.score;
     $('songTitle').textContent = sc.title || '제목 없는 곡';
     $('songSub').textContent = sc.subtitle || '노래책 악보';
@@ -268,7 +269,9 @@
 
   function renderSections() {
     var host = $('sectionChips');
+    if (!host) return;
     host.textContent = '';
+    if (!state.score) return;
     var sc = state.score;
     var all = el('button', 'chip' + (state.section === 'all' ? ' on' : ''), '전체');
     all.onclick = function () { state.section = 'all'; renderSections(); };
@@ -310,6 +313,7 @@
   }
 
   function togglePlay() {
+    if (!state.score) { toast('악보가 없습니다 · 새 곡을 만들거나 기본 곡 「강릉」을 열어 주세요'); return; }
     if (state.playing) stop(); else play();
   }
 
@@ -618,6 +622,7 @@
   function round2(v) { return Math.round(v * 100) / 100; }
 
   function doPrint() {
+    if (!state.score) { toast('인쇄할 악보가 없어요'); return; }
     buildPrint();
     setTimeout(function () { window.print(); }, 60);
   }
@@ -1049,6 +1054,7 @@ ApplyView();
     };
 
     $('btnSolfege').onclick = function () {
+      if (!state.score) { toast('계이름을 표시할 악보가 없어요'); return; }
       state.solfege = !state.solfege;
       this.classList.toggle('on', state.solfege);
       localStorage.setItem(LS_VIEW, JSON.stringify({ solfege: state.solfege }));
@@ -1164,6 +1170,7 @@ ApplyView();
   }
 
   function ApplyView() {
+    if (!state.score) return;
     if (state.view === 'sheet') renderSheet();
     else renderChordView();
     document.querySelectorAll('#viewTabs button').forEach(function (b) {
@@ -1172,6 +1179,7 @@ ApplyView();
   }
 
   function shiftKey(n) {
+    if (!state.score) { toast('조절할 악보가 없어요 · 먼저 곡을 열어 주세요'); return; }
     var t = state.transpose + n;
     if (t < -12 || t > 12) { toast('키는 ±12반음까지 조절할 수 있어요'); return; }
     state.transpose = t;
@@ -1179,6 +1187,7 @@ ApplyView();
   }
 
   function afterKeyChange() {
+    if (!state.score) return;
     if (state.playing) { stop(); }
     renderHeader();
     if (state.view === 'sheet') renderSheet(); else renderChordView();
