@@ -107,6 +107,9 @@
     if (!score) return;
     var empty = $('emptyState'); if (empty) empty.classList.remove('on');
     var sheet = $('sheet'); if (sheet) sheet.style.display = '';
+    /* 임시표 정리 — 자동 채보의 반음 떨림을 곡의 조성으로 스냅합니다.
+       이미 다듬은 곡은 다시 건드리지 않아(직접 고친 음 유지) 빠릅니다. */
+    if (window.ScoreSimplify) ScoreSimplify.apply(score);
     state.score = score;
     state.selected = null;
     undoStack = [];
@@ -202,6 +205,33 @@
     $('barSub').textContent = keyTxt + ' · ' + Math.round(sc.bpm) + ' BPM · ' + sc.bars.length + '마디';
     $('keyLabel').textContent = keyTxt;
     $('keyLabel').title = ki.name;
+    renderNotationMenu();
+  }
+
+  /* ⋯ 메뉴의 표기 상태 — 임시표 정리(기본) / 원래 채보 */
+  function renderNotationMenu() {
+    var b = $('miNotation');
+    if (!b) return;
+    var raw = !!(state.score && state.score.notationMode === 'raw');
+    b.innerHTML = (raw ? '🎼 표기: 원래 채보' : '🎼 표기: 임시표 정리 (노래책)') +
+      '<small>' + (raw ? '채보 그대로예요 — 눌러서 임시표를 정리합니다'
+        : '꼭 필요한 임시표만 남겼어요 — 눌러서 원래 채보를 봅니다') + '</small>';
+  }
+
+  /* 임시표 정리 켜기/끄기 — 원래 채보는 처음 다듬기 전 상태로 되돌립니다 */
+  function toggleNotation() {
+    var sc = state.score;
+    if (!sc) { toast('바꿀 악보가 없어요 · 먼저 곡을 열어 주세요'); return; }
+    if (!window.ScoreSimplify) return;
+    var next = (sc.notationMode === 'raw') ? 'songbook' : 'raw';
+    ScoreSimplify.apply(sc, next, next === 'songbook');
+    sc.notationMode = next;
+    saveCurrent();
+    upsertLibrary(sc);
+    renderAll();
+    renderLibrary();
+    if (state.selected) { var b = sc.bars[state.selected - 1]; if (b) renderNoteEditor(b); }
+    toast(next === 'raw' ? '원래 채보(임시표 그대로)로 보여요' : '임시표를 정리한 노래책 표기로 보여요');
   }
 
   function renderSheet() {
@@ -1097,6 +1127,7 @@ ApplyView();
     $('miNew').onclick = function () { $('menu').classList.remove('open'); openModal('modalNew'); };
     $('miLib').onclick = function () { $('menu').classList.remove('open'); renderLibrary(); openModal('modalLib'); };
     $('miDelete').onclick = function () { $('menu').classList.remove('open'); deleteCurrentScore(); };
+    $('miNotation').onclick = function () { $('menu').classList.remove('open'); toggleNotation(); };
     $('miSample').onclick = function () {
       $('menu').classList.remove('open');
       loadSample().then(function (s) { if (s) { replaceScore(s, true); toast('「강릉」 기본 악보를 열었어요'); } });
@@ -1238,6 +1269,7 @@ ApplyView();
     deleteCurrentScore: deleteCurrentScore, deleteBar: deleteBar, deleteScoreById: deleteScoreById,
     renderLibrary: renderLibrary, showEmpty: showEmpty,
     upsertLibrary: upsertLibrary, inLibrary: inLibrary,
+    toggleNotation: toggleNotation,
     renderAuth: renderAuth, runCloudMerge: runCloudMerge, cloud: Cloud
   };
 

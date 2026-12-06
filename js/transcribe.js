@@ -477,6 +477,22 @@
         }
       }
 
+      /* 반음·온음(1~2) 흔들림 정리 — 비브라토·글라이드 때문에 한두 칸만 옆 음으로
+         튀었다 제자리로 돌아오는 자리는 앞 음에 붙입니다. 실제 음 시작(계속 다른 음)은
+         그대로 두므로 노래의 리듬은 뭉개지지 않습니다. */
+      for (var fw = 1; fw < slots - 1; fw++) {
+        if (!sp[fw] || !sp[fw - 1]) continue;
+        var dv = sp[fw] - sp[fw - 1];
+        if (Math.abs(dv) >= 0.5 && Math.abs(dv) <= 2.4 && Math.abs(sp[fw + 1] - sp[fw - 1]) <= 0.6) sp[fw] = sp[fw - 1];
+      }
+      for (var fw2 = 1; fw2 < slots - 2; fw2++) {
+        if (!sp[fw2] || !sp[fw2 + 1] || !sp[fw2 - 1] || !sp[fw2 + 2]) continue;
+        if (Math.abs(sp[fw2] - sp[fw2 + 1]) < 0.5) continue;                 /* 한 음이 이어지면 다른 규칙 몫 */
+        if (Math.abs(sp[fw2] - sp[fw2 - 1]) <= 2.4 && Math.abs(sp[fw2 + 1] - sp[fw2 - 1]) <= 2.4 && Math.abs(sp[fw2 + 2] - sp[fw2 - 1]) <= 0.6) {
+          sp[fw2] = sp[fw2 - 1]; sp[fw2 + 1] = sp[fw2 - 1];
+        }
+      }
+
       /* 음표 묶기 — 8분음표(1)·16분음표(0.5) 단위, 한 음표는 1박(2)을 넘지 않게 쪼갭니다 */
       var MAX_DUR = 2;                       /* 8분음표 2개 = 1박 */
       var midiAll = [], barsData = [];
@@ -618,6 +634,10 @@
         barCursor += take;
       }
 
+      /* 한 음표에 글자가 몰리면(긴 음표에 가사가 몇 자씩 붙으면) 뒤에 비어 있는 음표로
+         나눠 답니다 — 노래책처럼 1음절 1음표에 가깝게 */
+      spillExtras(barsData);
+
       var sections = buildSections(barsData, chromaBar, nBars);
       var med = medAll;
 
@@ -640,8 +660,26 @@
     });
   }
 
-  function buildSections(barsData, chromaBar, nBars) {
-    var BLOCK = 8, blocks = [];
+  /* 가사가 한 음표에 몰리지 않게 — 비어 있는 뒤 음표로 나눠 답니다 */
+  function spillExtras(barsData) {
+    var flat = [];
+    barsData.forEach(function (bd) { (bd.notes || []).forEach(function (n) { flat.push(n); }); });
+    for (var i = 0; i < flat.length; i++) {
+      var n = flat[i];
+      if (!n.extra || n.extra.length <= 1) continue;
+      while (n.extra.length > 1) {
+        var target = null;
+        for (var j = i + 1; j < flat.length; j++) {
+          var m = flat[j];
+          if (!m.syl && !(m.extra && m.extra.length)) { target = m; break; }
+        }
+        if (!target) break;
+        target.syl = n.extra.shift();
+      }
+    }
+  }
+
+  function buildSections(barsData, chromaBar, nBars) {    var BLOCK = 8, blocks = [];
     for (var b = 0; b < nBars; b += BLOCK) {
       var notes = 0, vec = new Array(12).fill(0);
       for (var i = b; i < Math.min(nBars, b + BLOCK); i++) {

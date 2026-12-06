@@ -53,25 +53,35 @@
     return ctx;
   }
 
-  function noteVoice(t, midi, dur, vol, bright) {
+  function noteVoice(t, midi, dur, vol, bright, accent) {
     var f = 440 * Math.pow(2, (midi - 69) / 12);
     var g = ctx.createGain();
     var lp = ctx.createBiquadFilter();
     lp.type = 'lowpass'; lp.frequency.value = bright ? 3400 : 2200; lp.Q.value = 0.4;
     var o1 = ctx.createOscillator(); o1.type = 'sine'; o1.frequency.value = f;
     var o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = f * 2;
-    var g2 = ctx.createGain(); g2.gain.value = bright ? 0.10 : 0.16;
+    var g2 = ctx.createGain(); g2.gain.value = accent ? 0.17 : 0.11;
     o1.connect(g); o2.connect(g2); g2.connect(g);
     g.connect(lp); lp.connect(master);
-    var a = 0.012, r = Math.min(0.16, dur * 0.5);
+    /* 음표를 실제 길이의 85~88%만 울리고 끊어, 음표들이 이어 붙어 레가토로 뭉개지지 않게 합니다.
+       강박(1·3박)은 조금 더 크고 밝게 쳐서 박자가 귀에 또렷하게 잡힙니다. */
+    var gate = gateOf(dur, accent);
+    var a = Math.min(0.009, gate * 0.3);
+    var r = Math.min(0.05, Math.max(0.012, gate * 0.28));
+    var hold = Math.max(a + 0.004, gate - r);
+    var sus = vol * (accent ? 0.64 : 0.56);
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(vol, t + a);
-    g.gain.exponentialRampToValueAtTime(vol * 0.72, t + Math.max(a + 0.03, Math.min(dur, a + 0.25)));
-    g.gain.setValueAtTime(vol * 0.72, t + Math.max(0.02, dur - r));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.02);
+    g.gain.exponentialRampToValueAtTime(sus, t + Math.min(hold, a + 0.10));
+    g.gain.setValueAtTime(sus, t + hold);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + gate);
     o1.start(t); o2.start(t);
-    o1.stop(t + dur + 0.05); o2.stop(t + dur + 0.05);
+    o1.stop(t + gate + 0.03); o2.stop(t + gate + 0.03);
     sources.push(o1, o2);
+  }
+
+  function gateOf(dur, accent) {
+    return Math.max(0.04, dur * (accent ? 0.88 : 0.85));
   }
 
   function padVoice(t, midis, dur, vol) {
@@ -127,7 +137,10 @@
       (bar.notes || []).forEach(function (n, i) {
         var t = t0 + n.e8 * e8;
         var d = Math.max(0.08, Math.min(n.dur || 1, e8s - n.e8) * e8);
-        if (opts.melody) events.push({ t: t, type: 'note', midi: n.midi + trans, dur: d * 0.96 });
+        var beatLen = e8s / beats;                       /* 한 박 = 8분음표 몇 칸 */
+        var beatIdx = Math.floor((n.e8 || 0) / beatLen + 1e-6);
+        var accent = beatIdx === 0 || (beats >= 4 && beatIdx === 2);
+        if (opts.melody) events.push({ t: t, type: 'note', midi: n.midi + trans, dur: d, accent: accent, bar: b, e8: n.e8 });
         barInfo.notes.push({ t: t, i: i, e8: n.e8 });
       });
       if (opts.metro) {
@@ -142,7 +155,7 @@
   function fire(ev, at) {
     var now = ctx.currentTime;
     var t = Math.max(now, at);
-    if (ev.type === 'note') noteVoice(t, ev.midi, ev.dur, 0.17, true);
+    if (ev.type === 'note') noteVoice(t, ev.midi, ev.dur, ev.accent ? 0.205 : 0.155, true, ev.accent);
     else if (ev.type === 'chord') padVoice(t, ev.notes, ev.dur, 0.05);
     else if (ev.type === 'click') click(t, ev.accent);
   }
@@ -229,6 +242,7 @@
   global.Player = {
     play: play, stop: stop, preview: preview,
     isPlaying: function () { return !!cur; },
-    chordNotes: chordNotes
+    chordNotes: chordNotes,
+    _debug: { build: build, gateOf: gateOf }
   };
 })(window);
