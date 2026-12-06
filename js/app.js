@@ -213,9 +213,8 @@
     var b = $('miNotation');
     if (!b) return;
     var raw = !!(state.score && state.score.notationMode === 'raw');
-    b.innerHTML = (raw ? '🎼 표기: 원래 채보' : '🎼 표기: 임시표 정리 (노래책)') +
-      '<small>' + (raw ? '채보 그대로예요 — 눌러서 임시표를 정리합니다'
-        : '꼭 필요한 임시표만 남겼어요 — 눌러서 원래 채보를 봅니다') + '</small>';
+    b.innerHTML = (raw ? '🎼 표기: 원래 채보' : '🎼 표기: 임시표 정리') +
+      '<small>' + (raw ? '눌러서 임시표 정리' : '눌러서 원래 채보') + '</small>';
   }
 
   /* 임시표 정리 켜기/끄기 — 원래 채보는 처음 다듬기 전 상태로 되돌립니다 */
