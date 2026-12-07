@@ -10,13 +10,13 @@
 --    2) 보안(RLS) : 로그인한 본인(auth.uid() = user_id)만 읽기·쓰기·지우기
 --    3) 권한      : 로그인 회원(authenticated)에게만 표 권한, 비로그인(anon)은 차단
 --
---  «강릉 소망길» 과 같은 Supabase 프로젝트를 함께 쓰므로 표 이름을 noraechaek_ 로
---  시작하게 지었습니다. 소망길 표(places·stamps·orders …)와 겹치지 않습니다.
+--  «노래책 스튜디오» 전용 Supabase 프로젝트(noraechaek-studio, ref lfovrmgpjhldmgsdfrrk)에
+--  이 표 하나만 따로 둡니다. 소망길·섬도장 표와는 프로젝트부터 분리되어 있습니다.
 --
 --  실행 뒤 할 일
 --    · Authentication > URL Configuration > Redirect URLs 에
 --      https://10080golf-code.github.io/noraechaek-studio/**   를 추가
---      (이미 소망길 주소로 카카오 로그인이 되어 있다면 Kakao 공급자는 켜져 있습니다)
+--      (이 프로젝트의 Kakao 공급자는 따로 켜야 합니다 — Authentication → Providers)
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------

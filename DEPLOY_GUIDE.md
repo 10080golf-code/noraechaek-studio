@@ -62,17 +62,22 @@ gh repo create noraechaek-studio --public --source=. --push
 
 ## 4. 카카오 로그인 · 내 악보함 서버 동기화 (지금 붙어 있음)
 
-「강릉 소망길」과 **같은 Supabase 프로젝트**를 함께 씁니다(표는 따로, `noraechaek_scores`).
+「노래책 스튜디오」 **전용 Supabase 프로젝트**(`noraechaek-studio`, ref `lfovrmgpjhldmgsdfrrk`)를 씁니다.
+소망길(`gtfoyipccvrmbiameeie`)과 프로젝트를 나눠 저장 용량을 서로 잡아먹지 않게 했습니다. 표는 `noraechaek_scores` 하나입니다.
 
 1. **서버 표 만들기 (한 번만)**
-   Supabase 대시보드 → **SQL Editor** <https://supabase.com/dashboard/project/gtfoyipccvrmbiameeie/sql/new> 에
+   Supabase 대시보드 → **SQL Editor** <https://supabase.com/dashboard/project/lfovrmgpjhldmgsdfrrk/sql/new> 에
    <https://github.com/10080golf-code/noraechaek-studio/blob/main/supabase_noraechaek.sql> 전체를 붙여 넣고 **Run**.
-   (`if not exists` 라 여러 번 실행해도 안전)
+   (`if not exists` 라 여러 번 실행해도 안전 · 2026-12-07 실행 완료)
 2. **Redirect URL 추가 (한 번만)**
    Authentication → URL Configuration → **Redirect URLs** 에
    `https://10080golf-code.github.io/noraechaek-studio/**` 추가.
-   빠지면 카카오 로그인 후 소망길 같은 다른 주소로 돌아갑니다.
-3. **카카오 공급자**는 소망길에서 이미 켜 두었으므로 그대로 씁니다.
+   빠지면 카카오 로그인 후 다른 주소로 돌아갑니다.
+3. **카카오 공급자 켜기** — 이 프로젝트는 새로 만들어 아직 꺼져 있습니다.
+   Authentication → Sign In / Providers → **Kakao** 를 켜고 Client ID/Secret 을 넣은 뒤,
+   카카오 Developers → 내 애플리케이션 → Redirect URI 에
+   `https://lfovrmgpjhldmgsdfrrk.supabase.co/auth/v1/callback` 을 추가합니다.
+   (2026-12-07 확인: `kakao: false` — 켜기 전에는 로그인 버튼이 "provider is not enabled" 로 실패합니다)
 4. 사이트에서 `⋯ → 🟡 카카오로 로그인` → 로그인하면 이 기기의 악보가 서버로 올라가고,
    다른 기기에서 저장한 악보도 내려받아 양쪽을 같은 상태로 맞춥니다.
 
