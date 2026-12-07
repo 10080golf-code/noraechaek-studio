@@ -2,7 +2,8 @@
    노래책 스튜디오 · 서버 설정 (config.js)
    ------------------------------------------------------------
    카카오 로그인과 내 악보함 클라우드 동기화에 쓰는 값입니다.
-   «강릉 소망길»과 같은 Supabase 프로젝트를 함께 씁니다(표는 따로).
+   «노래책 스튜디오» 전용 Supabase 프로젝트(noraechaek-studio)를 씁니다.
+   (소망길·섬도장과 프로젝트를 나눠 저장 용량을 서로 잡아먹지 않게 했습니다.)
 
    1) SUPABASE_URL      Supabase 프로젝트 주소
    2) SUPABASE_ANON_KEY Supabase > Project Settings > API 의 publishable(anon) 키
@@ -14,7 +15,7 @@
    ※ 이 파일은 배포해도 됩니다. service_role 키(비밀 키)는 절대 넣지 마세요.
    ============================================================ */
 window.NORAECHAEK_CONFIG = {
-  SUPABASE_URL: 'https://gtfoyipccvrmbiameeie.supabase.co',
-  SUPABASE_ANON_KEY: 'sb_publishable_pPsuRQjczkmcUd12R4WmdA_4nztNgbE',
+  SUPABASE_URL: 'https://ffovmgjphhidmgsdfrrk.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_4kI-nsSKOHywzDhhqqeVeg_lnb5Jfrh',
   KAKAO_JS_KEY: '236438121e50c3f9082e552d9c86851a'
 };
