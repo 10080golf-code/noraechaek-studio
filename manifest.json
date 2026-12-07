@@ -1,0 +1,27 @@
+{
+  "name": "노래책 스튜디오",
+  "short_name": "노래책 스튜디오",
+  "description": "음원과 가사로 노래책 스타일 악보(멜로디·코드·가사)를 만드는 악보 스튜디오",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fcf8ee",
+  "theme_color": "#f97316",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
