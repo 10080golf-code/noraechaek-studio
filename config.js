@@ -15,7 +15,7 @@
    ※ 이 파일은 배포해도 됩니다. service_role 키(비밀 키)는 절대 넣지 마세요.
    ============================================================ */
 window.NORAECHAEK_CONFIG = {
-  SUPABASE_URL: 'https://ffovmgjphhidmgsdfrrk.supabase.co',
+  SUPABASE_URL: 'https://lfovrmgpjhldmgsdfrrk.supabase.co',
   SUPABASE_ANON_KEY: 'sb_publishable_4kI-nsSKOHywzDhhqqeVeg_lnb5Jfrh',
   KAKAO_JS_KEY: '236438121e50c3f9082e552d9c86851a'
 };
